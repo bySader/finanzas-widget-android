@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -25,18 +24,16 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        // Renderizar de inmediato desde caché para cero latencia visual
         renderWidgetsFromCache(context, appWidgetManager, appWidgetIds);
-        // Si ya hay URL configurada, actualizar en segundo plano desde Google Sheets
         if (FinanceStore.isConfigured(context)) {
             final PendingResult pendingResult = goAsync();
             final Context appCtx = context.getApplicationContext();
             EXECUTOR.execute(() -> {
                 try {
                     FinanceStore.fetchSummary(appCtx, null);
-                    updateAllWidgetsFromCache(appCtx);
                 } catch (Exception ignored) {
                 } finally {
+                    updateAllWidgetsFromCache(appCtx);
                     pendingResult.finish();
                 }
             });
@@ -76,7 +73,7 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
         if (ids == null || ids.length == 0) return;
         for (int id : ids) {
             RemoteViews rv = buildRemoteViews(context, FinanceStore.getCachedOrDemoJson(context));
-            rv.setTextViewText(R.id.tv_widget_updated, "Sincronizando...");
+            rv.setTextViewText(R.id.tv_widget_updated, "...");
             mgr.updateAppWidget(id, rv);
         }
     }
@@ -93,16 +90,17 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_finanzas);
 
         String activeSheet = data.optString("activeSheet", "Mis Finanzas");
-        String updatedAt = data.optString("updatedAt", "Sincronizado");
-        views.setTextViewText(R.id.tv_widget_sheet, "● " + activeSheet);
-        views.setTextViewText(R.id.tv_widget_updated, shortenTimestamp(updatedAt));
+        String updatedAt = data.optString("updatedAt", "");
+        views.setTextViewText(R.id.tv_widget_sheet, "●  " + activeSheet);
+        views.setTextViewText(R.id.tv_widget_updated, FinanceStore.isConfigured(context) ? shortenTimestamp(updatedAt) : "Demo");
 
-        // Liquidez
+        // Hero available balance (Liquidez total)
         JSONObject liq = data.optJSONObject("liquidez");
         double liqTotal = liq != null ? liq.optDouble("total", 0) : 0;
         views.setTextViewText(R.id.tv_widget_liquidez_total, FinanceStore.formatMxn(liqTotal));
 
-        StringBuilder liqSub = new StringBuilder();
+        // Subtle single-line summary: Nom. $X · Efec. $Y · Libre $Z
+        StringBuilder sub = new StringBuilder();
         if (liq != null) {
             JSONArray cuentas = liq.optJSONArray("cuentas");
             if (cuentas != null) {
@@ -110,27 +108,26 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
                 for (int i = 0; i < cuentas.length() && shown < 2; i++) {
                     JSONObject c = cuentas.optJSONObject(i);
                     if (c == null) continue;
-                    if (shown > 0) liqSub.append(" · ");
-                    String name = shortenAccountName(c.optString("nombre", ""));
-                    liqSub.append(name).append(' ').append(compactAmount(c.optDouble("monto", 0)));
+                    if (shown > 0) sub.append("  ·  ");
+                    sub.append(shortenAccountName(c.optString("nombre", "")))
+                       .append(' ')
+                       .append(compactAmount(c.optDouble("monto", 0)));
                     shown++;
                 }
             }
         }
-        views.setTextViewText(R.id.tv_widget_liquidez_sub,
-                liqSub.length() > 0 ? liqSub.toString() : "Nómina · Efectivo");
 
-        // Presupuesto Mensual
         JSONObject pres = data.optJSONObject("presupuesto");
-        double presInicial = pres != null ? pres.optDouble("inicial", 0) : 0;
-        double presActual = pres != null ? pres.optDouble("actual", 0) : 0;
         double presRestante = pres != null ? pres.optDouble("restante", 0) : 0;
         int pct = pres != null ? (int) Math.round(Math.min(100, Math.max(0, pres.optDouble("pct", 0)))) : 0;
+        if (pres != null && pres.optDouble("inicial", 0) > 0) {
+            if (sub.length() > 0) sub.append("  ·  ");
+            sub.append("Libre ").append(compactAmount(presRestante));
+        }
+        views.setTextViewText(R.id.tv_widget_liquidez_sub,
+                sub.length() > 0 ? sub.toString() : "Toca para abrir tus finanzas");
 
-        views.setTextViewText(R.id.tv_widget_pres_restante, FinanceStore.formatMxn(presRestante));
-        views.setTextColor(R.id.tv_widget_pres_restante,
-                presRestante < 0 ? Color.parseColor("#F87171") : Color.parseColor("#34D399"));
-
+        // Subtle slim budget hairline
         boolean isDanger = presRestante < 0 || pct >= 85;
         if (isDanger) {
             views.setViewVisibility(R.id.pb_widget_ok, View.GONE);
@@ -142,67 +139,37 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
             views.setProgressBar(R.id.pb_widget_ok, 100, pct, false);
         }
 
-        views.setTextViewText(R.id.tv_widget_pres_sub,
-                "Gastado " + compactAmount(presActual) + " / " + compactAmount(presInicial));
-
-        // Alertas de categorías
-        boolean configured = FinanceStore.isConfigured(context);
-        JSONArray alertas = pres != null ? pres.optJSONArray("alertas") : null;
-        if (!configured) {
-            views.setInt(R.id.tv_widget_alert, "setBackgroundResource", R.drawable.widget_alert_ok);
-            views.setTextColor(R.id.tv_widget_alert, Color.parseColor("#A7F3D0"));
-            views.setTextViewText(R.id.tv_widget_alert, "⚙ Modo vista previa · Toca para conectar tu Google Sheet");
-        } else if (alertas != null && alertas.length() > 0) {
-            StringBuilder alertMsg = new StringBuilder("⚠ Alerta: ");
-            int limit = Math.min(2, alertas.length());
-            for (int i = 0; i < limit; i++) {
-                JSONObject a = alertas.optJSONObject(i);
-                if (a == null) continue;
-                if (i > 0) alertMsg.append(", ");
-                String st = a.optString("status", "warning");
-                alertMsg.append(a.optString("concepto", ""));
-                if ("exceeded".equals(st)) {
-                    alertMsg.append(" (").append(compactAmount(a.optDouble("restante", 0))).append(")");
-                } else {
-                    alertMsg.append(" (").append((int) a.optDouble("pct", 80)).append("%)");
-                }
-            }
-            if (alertas.length() > 2) {
-                alertMsg.append(" +").append(alertas.length() - 2);
-            }
-            views.setInt(R.id.tv_widget_alert, "setBackgroundResource", R.drawable.widget_alert_warn);
-            views.setTextColor(R.id.tv_widget_alert, Color.parseColor("#FECACA"));
-            views.setTextViewText(R.id.tv_widget_alert, alertMsg.toString());
-        } else {
-            views.setInt(R.id.tv_widget_alert, "setBackgroundResource", R.drawable.widget_alert_ok);
-            views.setTextColor(R.id.tv_widget_alert, Color.parseColor("#A7F3D0"));
-            views.setTextViewText(R.id.tv_widget_alert, "✓ Todas tus categorías dentro del presupuesto mensual");
+        // PendingIntents (API 23+ safe)
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
         }
 
-        // PendingIntents
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-
+        // Tapping widget body opens full app (MainActivity) with charts & details
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent openPi = PendingIntent.getActivity(context, 100, openAppIntent, flags);
-        views.setOnClickPendingIntent(R.id.widget_root, openPi);
+        views.setOnClickPendingIntent(R.id.widget_root,
+                PendingIntent.getActivity(context, 100, openAppIntent, flags));
 
-        Intent addExpenseIntent = new Intent(context, MainActivity.class);
-        addExpenseIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // Tapping "- Gasto" opens sleek translucent QuickCaptureActivity directly over Home Screen!
+        Intent addExpenseIntent = new Intent(context, QuickCaptureActivity.class);
+        addExpenseIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         addExpenseIntent.putExtra(EXTRA_QUICK_ACTION, "gasto");
-        PendingIntent expensePi = PendingIntent.getActivity(context, 101, addExpenseIntent, flags);
-        views.setOnClickPendingIntent(R.id.btn_widget_add_expense, expensePi);
+        views.setOnClickPendingIntent(R.id.btn_widget_add_expense,
+                PendingIntent.getActivity(context, 201, addExpenseIntent, flags));
 
-        Intent addIncomeIntent = new Intent(context, MainActivity.class);
-        addIncomeIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // Tapping "+ Ingreso" opens sleek translucent QuickCaptureActivity directly over Home Screen!
+        Intent addIncomeIntent = new Intent(context, QuickCaptureActivity.class);
+        addIncomeIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         addIncomeIntent.putExtra(EXTRA_QUICK_ACTION, "ingreso");
-        PendingIntent incomePi = PendingIntent.getActivity(context, 102, addIncomeIntent, flags);
-        views.setOnClickPendingIntent(R.id.btn_widget_add_income, incomePi);
+        views.setOnClickPendingIntent(R.id.btn_widget_add_income,
+                PendingIntent.getActivity(context, 202, addIncomeIntent, flags));
 
+        // Refresh button
         Intent refreshIntent = new Intent(context, FinanzasWidgetProvider.class);
         refreshIntent.setAction(ACTION_REFRESH_WIDGET);
-        PendingIntent refreshPi = PendingIntent.getBroadcast(context, 103, refreshIntent, flags);
-        views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPi);
+        views.setOnClickPendingIntent(R.id.btn_widget_refresh,
+                PendingIntent.getBroadcast(context, 103, refreshIntent, flags));
 
         return views;
     }
@@ -225,7 +192,7 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
 
     private static String shortenTimestamp(String ts) {
         if (ts == null) return "";
-        if (ts.length() > 16) {
+        if (ts.length() > 12) {
             return ts.substring(ts.length() - 5);
         }
         return ts;

@@ -21,12 +21,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -34,41 +34,78 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * Redesigned v1.0.2 minimalist fintech companion app with 3 clean tabs:
+ *  - Resumen: Hero balance + liquid account pills + Donut chart + sleek budget bars
+ *  - Gráficos: Income vs Expense flow + Daily spending bar chart + Top categories
+ *  - Movimientos: Clean interactive filters + search + spacious transaction rows
+ */
 public class MainActivity extends Activity {
 
-    private static final int COL_BG = Color.parseColor("#0B131E");
-    private static final int COL_CARD = Color.parseColor("#121D2B");
-    private static final int COL_SURFACE_2 = Color.parseColor("#19273A");
-    private static final int COL_BORDER = Color.parseColor("#24364E");
-    private static final int COL_TEXT = Color.parseColor("#F1F5F9");
-    private static final int COL_MUTED = Color.parseColor("#94A3B8");
-    private static final int COL_ACCENT = Color.parseColor("#10B981");
-    private static final int COL_ACCENT_TEXT = Color.parseColor("#042419");
+    private static final int COL_BG = Color.parseColor("#090D12");
+    private static final int COL_CARD = Color.parseColor("#111720");
+    private static final int COL_SURFACE = Color.parseColor("#17202C");
+    private static final int COL_BORDER = Color.parseColor("#1F2937");
+    private static final int COL_TEXT = Color.parseColor("#F8FAFC");
+    private static final int COL_MUTED = Color.parseColor("#8B98A9");
+    private static final int COL_EMERALD = Color.parseColor("#10B981");
+    private static final int COL_EMERALD_DARK = Color.parseColor("#042419");
     private static final int COL_WARN = Color.parseColor("#F59E0B");
-    private static final int COL_DANGER = Color.parseColor("#EF4444");
+    private static final int COL_ROSE = Color.parseColor("#FB7185");
+
+    private static final int REQ_QUICK_CAPTURE = 4001;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private JSONObject currentState;
-    private String filterType = "todos"; // todos | gasto | ingreso
+    private int activeTab = 0; // 0 = Resumen, 1 = Gráficos, 2 = Movimientos
+
+    private String filterType = "todos";
     private String filterCategory = "";
     private String filterPayment = "";
     private String filterQuery = "";
 
+    // Header
     private TextView tvSubtitle;
     private TextView btnSheetPicker;
+
+    // Tab containers
+    private LinearLayout panelResumen;
+    private LinearLayout panelGraficos;
+    private LinearLayout panelMovs;
+
+    // Bottom nav items
+    private TextView navResumen;
+    private TextView navGraficos;
+    private TextView navMovs;
+
+    // Resumen views
     private LinearLayout setupBanner;
-    private TextView tvLiquidezTotal;
-    private LinearLayout liquidezContainer;
-    private TextView tvPresSummary;
-    private ProgressBar pbPresTotal;
-    private LinearLayout alertsContainer;
+    private TextView tvHeroBalance;
+    private TextView tvHeroSub;
+    private LinearLayout accountPillsRow;
+    private ChartsView.DonutChartView donutChart;
+    private LinearLayout donutLegend;
     private LinearLayout budgetListContainer;
+
+    // Gráficos views
+    private TextView tvFlowIncome;
+    private TextView tvFlowExpense;
+    private TextView tvFlowNet;
+    private ProgressBar pbFlowIncome;
+    private ProgressBar pbFlowExpense;
+    private ChartsView.DailyBarChartView dailyBarChart;
+    private LinearLayout topCatsContainer;
+
+    // Movimientos views
     private TextView btnTypeFilter;
     private TextView btnCatFilter;
     private TextView btnPayFilter;
@@ -79,7 +116,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Window w = getWindow();
-        if (w != null) {
+        if (w != null && android.os.Build.VERSION.SDK_INT >= 21) {
             w.setStatusBarColor(COL_BG);
             w.setNavigationBarColor(COL_BG);
         }
@@ -87,160 +124,316 @@ public class MainActivity extends Activity {
         currentState = FinanceStore.getCachedOrDemoJson(this);
         setContentView(buildRootLayout());
         renderState();
+        switchTab(0);
 
         if (FinanceStore.isConfigured(this)) {
             syncFromSheet(null, false);
         }
-
-        handleQuickActionIntent(getIntent());
     }
 
     @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleQuickActionIntent(intent);
+    protected void onResume() {
+        super.onResume();
+        // Refresh UI cleanly if QuickCaptureActivity saved a movement while app was paused
+        currentState = FinanceStore.getCachedOrDemoJson(this);
+        renderState();
     }
 
-    private void handleQuickActionIntent(Intent intent) {
-        if (intent == null) return;
-        String quick = intent.getStringExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION);
-        if ("gasto".equals(quick) || "ingreso".equals(quick)) {
-            intent.removeExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION);
-            mainHandler.postDelayed(() -> showAddMovementDialog(quick), 120);
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_QUICK_CAPTURE && resultCode == RESULT_OK) {
+            currentState = FinanceStore.getCachedOrDemoJson(this);
+            renderState();
         }
     }
 
     private View buildRootLayout() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(COL_BG);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(COL_BG);
 
-        // 1. Header fijo superior
+        // 1. Minimalist Top Bar
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(14), dp(16), dp(12));
-        header.setBackgroundColor(COL_BG);
+        header.setPadding(dp(18), dp(14), dp(18), dp(10));
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        titleCol.setLayoutParams(titleLp);
-
-        TextView tvTitle = makeText("Mis Finanzas", 19, COL_TEXT, true);
-        tvSubtitle = makeText("Cargando...", 12, COL_MUTED, false);
-        titleCol.addView(tvTitle);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleCol.addView(makeText("Mis Finanzas", 19, COL_TEXT, true));
+        tvSubtitle = makeText("Sincronizado", 11.5f, COL_MUTED, false);
         titleCol.addView(tvSubtitle);
         header.addView(titleCol);
 
-        btnSheetPicker = makePillButton("Hoja ▼", COL_SURFACE_2, COL_TEXT);
+        btnSheetPicker = makePill("Mes ▾", COL_SURFACE, COL_TEXT);
         btnSheetPicker.setOnClickListener(v -> showSheetPickerDialog());
         header.addView(btnSheetPicker);
 
-        TextView btnRefresh = makePillButton("↻", COL_SURFACE_2, COL_TEXT);
-        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        refLp.leftMargin = dp(8);
-        btnRefresh.setLayoutParams(refLp);
+        TextView btnRefresh = makeIconBtn("↻");
+        setLeftMargin(btnRefresh, 8);
         btnRefresh.setOnClickListener(v -> {
-            if (!FinanceStore.isConfigured(this)) {
-                showConfigDialog();
-            } else {
-                syncFromSheet(null, true);
-            }
+            if (!FinanceStore.isConfigured(this)) showConfigDialog();
+            else syncFromSheet(null, true);
         });
         header.addView(btnRefresh);
 
-        TextView btnSettings = makePillButton("⚙", COL_SURFACE_2, COL_TEXT);
-        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        setLp.leftMargin = dp(8);
-        btnSettings.setLayoutParams(setLp);
+        TextView btnSettings = makeIconBtn("⚙");
+        setLeftMargin(btnSettings, 6);
         btnSettings.setOnClickListener(v -> showConfigDialog());
         header.addView(btnSettings);
 
         root.addView(header);
-        root.addView(makeDivider());
 
-        // 2. Contenido scrollable
+        // 2. Scrollable Tab Content Area
         ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(14), dp(16), dp(24));
+        LinearLayout contentHost = new LinearLayout(this);
+        contentHost.setOrientation(LinearLayout.VERTICAL);
+        contentHost.setPadding(dp(16), dp(6), dp(16), dp(92));
 
-        // Banner de conexión inicial
-        setupBanner = makeCard(Color.parseColor("#112E28"), Color.parseColor("#1D594A"));
+        panelResumen = buildResumenTab();
+        panelGraficos = buildGraficosTab();
+        panelMovs = buildMovimientosTab();
+
+        contentHost.addView(panelResumen);
+        contentHost.addView(panelGraficos);
+        contentHost.addView(panelMovs);
+
+        scroll.addView(contentHost);
+        root.addView(scroll);
+
+        // 3. Minimalist Bottom Navigation Bar
+        root.addView(makeDivider());
+        LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setBackgroundColor(COL_BG);
+        navBar.setPadding(dp(10), dp(10), dp(10), dp(12));
+
+        navResumen = makeNavItem("Resumen");
+        navResumen.setOnClickListener(v -> switchTab(0));
+        navGraficos = makeNavItem("Gráficos");
+        navGraficos.setOnClickListener(v -> switchTab(1));
+        navMovs = makeNavItem("Movimientos");
+        navMovs.setOnClickListener(v -> switchTab(2));
+
+        navBar.addView(navResumen);
+        navBar.addView(navGraficos);
+        navBar.addView(navMovs);
+        root.addView(navBar);
+
+        frame.addView(root);
+
+        // 4. Floating Minimalist "+" Button launching QuickCaptureActivity
+        TextView fab = makeText("+", 26, COL_EMERALD_DARK, true);
+        fab.setGravity(Gravity.CENTER);
+        GradientDrawable fabBg = new GradientDrawable();
+        fabBg.setShape(GradientDrawable.OVAL);
+        fabBg.setColor(COL_EMERALD);
+        fab.setBackground(fabBg);
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(54), dp(54));
+        fabLp.gravity = Gravity.BOTTOM | Gravity.END;
+        fabLp.rightMargin = dp(18);
+        fabLp.bottomMargin = dp(68);
+        fab.setLayoutParams(fabLp);
+        fab.setOnClickListener(v -> openQuickCapture("gasto"));
+        frame.addView(fab);
+
+        return frame;
+    }
+
+    private LinearLayout buildResumenTab() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        // Setup Banner (only visible when Sheet URL not configured yet)
+        setupBanner = makeCard(Color.parseColor("#0E2620"), Color.parseColor("#1B5144"));
         setupBanner.setOnClickListener(v -> showConfigDialog());
-        TextView bannerTitle = makeText("Conecta tu hoja \"Registro de Movimientos\"", 14, Color.parseColor("#6EE7B7"), true);
-        TextView bannerDesc = makeText("Estás viendo datos de demostración. Toca aquí para pegar la URL de tu Google Apps Script y sincronizar tu Sheet y tu Widget en vivo.", 12.5f, Color.parseColor("#D1FAE5"), false);
-        bannerDesc.setPadding(0, dp(4), 0, 0);
-        setupBanner.addView(bannerTitle);
-        setupBanner.addView(bannerDesc);
-        content.addView(setupBanner);
+        setupBanner.addView(makeText("Conecta tu Google Sheet", 13.5f, Color.parseColor("#6EE7B7"), true));
+        TextView bd = makeText("Toca aquí para pegar la URL de Code.gs y sincronizar en vivo.", 12, Color.parseColor("#A7F3D0"), false);
+        bd.setPadding(0, dp(3), 0, 0);
+        setupBanner.addView(bd);
+        wrap.addView(setupBanner);
 
-        // Tarjeta 1: Liquidez Disponible
-        LinearLayout liqCard = makeCard(COL_CARD, COL_BORDER);
-        setTopMargin(liqCard, 12);
-        liqCard.addView(makeSectionLabel("LIQUIDEZ DISPONIBLE"));
-        tvLiquidezTotal = makeText("$0.00", 28, COL_TEXT, true);
-        tvLiquidezTotal.setPadding(0, dp(4), 0, dp(10));
-        liqCard.addView(tvLiquidezTotal);
+        // Hero Balance Card
+        LinearLayout hero = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(hero, 10);
+        hero.addView(makeSectionLabel("DISPONIBLE TOTAL"));
+        tvHeroBalance = makeText("$0.00", 34, COL_TEXT, true);
+        tvHeroBalance.setPadding(0, dp(4), 0, dp(2));
+        hero.addView(tvHeroBalance);
+        tvHeroSub = makeText("Libre de presupuesto: $0", 12, COL_MUTED, false);
+        hero.addView(tvHeroSub);
 
-        liquidezContainer = new LinearLayout(this);
-        liquidezContainer.setOrientation(LinearLayout.VERTICAL);
-        liqCard.addView(liquidezContainer);
-        content.addView(liqCard);
+        HorizontalScrollView pillsScroll = new HorizontalScrollView(this);
+        pillsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        psLp.topMargin = dp(14);
+        pillsScroll.setLayoutParams(psLp);
 
-        // Tarjeta 2: Presupuesto Mensual con Alertas
+        accountPillsRow = new LinearLayout(this);
+        accountPillsRow.setOrientation(LinearLayout.HORIZONTAL);
+        pillsScroll.addView(accountPillsRow);
+        hero.addView(pillsScroll);
+        wrap.addView(hero);
+
+        // Donut Chart Card
+        LinearLayout donutCard = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(donutCard, 12);
+        donutCard.addView(makeSectionLabel("DISTRIBUCIÓN DE GASTOS"));
+
+        LinearLayout donutRow = new LinearLayout(this);
+        donutRow.setOrientation(LinearLayout.HORIZONTAL);
+        donutRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams drLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        drLp.topMargin = dp(12);
+        donutRow.setLayoutParams(drLp);
+
+        donutChart = new ChartsView.DonutChartView(this);
+        donutChart.setLayoutParams(new LinearLayout.LayoutParams(dp(136), dp(136)));
+        donutRow.addView(donutChart);
+
+        donutLegend = new LinearLayout(this);
+        donutLegend.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dlLp.leftMargin = dp(14);
+        donutLegend.setLayoutParams(dlLp);
+        donutRow.addView(donutLegend);
+
+        donutCard.addView(donutRow);
+        wrap.addView(donutCard);
+
+        // Monthly Budget Progress Card
         LinearLayout presCard = makeCard(COL_CARD, COL_BORDER);
-        setTopMargin(presCard, 14);
-        presCard.addView(makeSectionLabel("PRESUPUESTO MENSUAL Y ALERTAS"));
-
-        tvPresSummary = makeText("Gastado $0 de $0", 13, COL_MUTED, false);
-        tvPresSummary.setPadding(0, dp(4), 0, dp(8));
-        presCard.addView(tvPresSummary);
-
-        pbPresTotal = makeHorizontalBar(COL_ACCENT);
-        presCard.addView(pbPresTotal);
-
-        alertsContainer = new LinearLayout(this);
-        alertsContainer.setOrientation(LinearLayout.VERTICAL);
-        alertsContainer.setPadding(0, dp(10), 0, dp(6));
-        presCard.addView(alertsContainer);
-
+        setTopMargin(presCard, 12);
+        presCard.addView(makeSectionLabel("PRESUPUESTO MENSUAL"));
         budgetListContainer = new LinearLayout(this);
         budgetListContainer.setOrientation(LinearLayout.VERTICAL);
+        budgetListContainer.setPadding(0, dp(6), 0, 0);
         presCard.addView(budgetListContainer);
-        content.addView(presCard);
+        wrap.addView(presCard);
 
-        // Tarjeta 3: Movimientos y Filtros Interactivos
-        LinearLayout movCard = makeCard(COL_CARD, COL_BORDER);
-        setTopMargin(movCard, 14);
-        movCard.addView(makeSectionLabel("MOVIMIENTOS Y FILTROS"));
+        return wrap;
+    }
 
-        LinearLayout filterRow = new LinearLayout(this);
-        filterRow.setOrientation(LinearLayout.HORIZONTAL);
-        filterRow.setPadding(0, dp(10), 0, dp(8));
+    private LinearLayout buildGraficosTab() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
 
-        btnTypeFilter = makeFilterChip("Tipo: Todos");
-        btnTypeFilter.setOnClickListener(v -> cycleTypeFilter());
-        filterRow.addView(btnTypeFilter);
+        // Ingresos vs Gastos Comparison Card
+        LinearLayout flowCard = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(flowCard, 10);
+        flowCard.addView(makeSectionLabel("FLUJO DEL MES"));
 
-        btnCatFilter = makeFilterChip("Categoría: Todas");
+        tvFlowNet = makeText("$0.00", 26, COL_TEXT, true);
+        tvFlowNet.setPadding(0, dp(4), 0, dp(12));
+        flowCard.addView(tvFlowNet);
+
+        LinearLayout incHead = new LinearLayout(this);
+        incHead.setOrientation(LinearLayout.HORIZONTAL);
+        TextView incLbl = makeText("Ingresos", 12, COL_MUTED, false);
+        incLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvFlowIncome = makeText("$0", 12.5f, COL_EMERALD, true);
+        incHead.addView(incLbl);
+        incHead.addView(tvFlowIncome);
+        flowCard.addView(incHead);
+
+        pbFlowIncome = makeThinBar(COL_EMERALD);
+        setTopMargin(pbFlowIncome, 5);
+        flowCard.addView(pbFlowIncome);
+
+        LinearLayout expHead = new LinearLayout(this);
+        expHead.setOrientation(LinearLayout.HORIZONTAL);
+        setTopMargin(expHead, 12);
+        TextView expLbl = makeText("Gastos", 12, COL_MUTED, false);
+        expLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvFlowExpense = makeText("$0", 12.5f, COL_ROSE, true);
+        expHead.addView(expLbl);
+        expHead.addView(tvFlowExpense);
+        flowCard.addView(expHead);
+
+        pbFlowExpense = makeThinBar(COL_ROSE);
+        setTopMargin(pbFlowExpense, 5);
+        flowCard.addView(pbFlowExpense);
+        wrap.addView(flowCard);
+
+        // Daily Bar Chart Card
+        LinearLayout barCard = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(barCard, 12);
+        barCard.addView(makeSectionLabel("RITMO DIARIO DE GASTO"));
+        TextView barHint = makeText("La barra en coral indica tu día de mayor gasto", 11, COL_MUTED, false);
+        barHint.setPadding(0, dp(2), 0, dp(10));
+        barCard.addView(barHint);
+
+        dailyBarChart = new ChartsView.DailyBarChartView(this);
+        dailyBarChart.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(175)));
+        barCard.addView(dailyBarChart);
+        wrap.addView(barCard);
+
+        // Top Categories Ranking Card
+        LinearLayout rankCard = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(rankCard, 12);
+        rankCard.addView(makeSectionLabel("TOP CATEGORÍAS DEL MES"));
+        topCatsContainer = new LinearLayout(this);
+        topCatsContainer.setOrientation(LinearLayout.VERTICAL);
+        topCatsContainer.setPadding(0, dp(6), 0, 0);
+        rankCard.addView(topCatsContainer);
+        wrap.addView(rankCard);
+
+        return wrap;
+    }
+
+    private LinearLayout buildMovimientosTab() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout filterCard = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(filterCard, 10);
+
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnTypeFilter = makePill("Tipo: Todos", COL_SURFACE, COL_TEXT);
+        btnTypeFilter.setOnClickListener(v -> {
+            if ("todos".equals(filterType)) filterType = "gasto";
+            else if ("gasto".equals(filterType)) filterType = "ingreso";
+            else filterType = "todos";
+            renderMovementsOnly();
+        });
+        chipRow.addView(btnTypeFilter);
+
+        btnCatFilter = makePill("Cat: Todas", COL_SURFACE, COL_TEXT);
         setLeftMargin(btnCatFilter, 6);
         btnCatFilter.setOnClickListener(v -> showCategoryFilterDialog());
-        filterRow.addView(btnCatFilter);
+        chipRow.addView(btnCatFilter);
 
-        btnPayFilter = makeFilterChip("Pago: Todos");
+        btnPayFilter = makePill("Pago: Todos", COL_SURFACE, COL_TEXT);
         setLeftMargin(btnPayFilter, 6);
         btnPayFilter.setOnClickListener(v -> showPaymentFilterDialog());
-        filterRow.addView(btnPayFilter);
+        chipRow.addView(btnPayFilter);
+        filterCard.addView(chipRow);
 
-        movCard.addView(filterRow);
-
-        EditText etSearch = makeInput("Buscar concepto o descripción...", InputType.TYPE_CLASS_TEXT);
+        EditText etSearch = new EditText(this);
+        etSearch.setHint("Buscar movimiento...");
+        etSearch.setHintTextColor(Color.parseColor("#64748B"));
+        etSearch.setTextColor(COL_TEXT);
+        etSearch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        etSearch.setSingleLine(true);
+        etSearch.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable sBg = new GradientDrawable();
+        sBg.setColor(COL_SURFACE);
+        sBg.setCornerRadius(dp(12));
+        sBg.setStroke(dp(1), COL_BORDER);
+        etSearch.setBackground(sBg);
+        setTopMargin(etSearch, 10);
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -249,190 +442,309 @@ public class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable s) {}
         });
-        movCard.addView(etSearch);
+        filterCard.addView(etSearch);
 
-        tvMovSummary = makeText("", 12, COL_MUTED, false);
-        tvMovSummary.setPadding(0, dp(10), 0, dp(6));
-        movCard.addView(tvMovSummary);
+        tvMovSummary = makeText("", 11.5f, COL_MUTED, false);
+        tvMovSummary.setPadding(0, dp(10), 0, 0);
+        filterCard.addView(tvMovSummary);
+        wrap.addView(filterCard);
 
         movementsContainer = new LinearLayout(this);
         movementsContainer.setOrientation(LinearLayout.VERTICAL);
-        movCard.addView(movementsContainer);
-        content.addView(movCard);
+        setTopMargin(movementsContainer, 10);
+        wrap.addView(movementsContainer);
 
-        scroll.addView(content);
-        root.addView(scroll);
+        return wrap;
+    }
 
-        // 3. Barra inferior fija: + Registrar Gasto / + Ingreso
-        root.addView(makeDivider());
-        LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setPadding(dp(16), dp(10), dp(16), dp(14));
-        bottomBar.setBackgroundColor(COL_BG);
+    private void switchTab(int idx) {
+        activeTab = idx;
+        panelResumen.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        panelGraficos.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        panelMovs.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
 
-        TextView btnAddExpense = makeActionButton("+ Registrar Gasto", COL_ACCENT, COL_ACCENT_TEXT);
-        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(0, dp(46), 1.3f);
-        expLp.rightMargin = dp(8);
-        btnAddExpense.setLayoutParams(expLp);
-        btnAddExpense.setOnClickListener(v -> showAddMovementDialog("gasto"));
-        bottomBar.addView(btnAddExpense);
+        styleNavItem(navResumen, idx == 0);
+        styleNavItem(navGraficos, idx == 1);
+        styleNavItem(navMovs, idx == 2);
+    }
 
-        TextView btnAddIncome = makeActionButton("+ Ingreso", COL_SURFACE_2, COL_TEXT);
-        LinearLayout.LayoutParams incLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        btnAddIncome.setLayoutParams(incLp);
-        btnAddIncome.setOnClickListener(v -> showAddMovementDialog("ingreso"));
-        bottomBar.addView(btnAddIncome);
-
-        root.addView(bottomBar);
-        return root;
+    private void styleNavItem(TextView tv, boolean active) {
+        tv.setTextColor(active ? COL_EMERALD : COL_MUTED);
+        tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        if (active) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#112621"));
+            bg.setCornerRadius(dp(999));
+            tv.setBackground(bg);
+        } else {
+            tv.setBackgroundColor(Color.TRANSPARENT);
+        }
     }
 
     private void renderState() {
         if (currentState == null) return;
-
         boolean configured = FinanceStore.isConfigured(this);
         setupBanner.setVisibility(configured ? View.GONE : View.VISIBLE);
 
         String activeSheet = currentState.optString("activeSheet", "Datos");
         String updatedAt = currentState.optString("updatedAt", "");
-        btnSheetPicker.setText(activeSheet + " ▼");
-        tvSubtitle.setText(configured ? ("En vivo · " + updatedAt) : "Modo Vista Previa (Demo)");
+        btnSheetPicker.setText(activeSheet + " ▾");
+        tvSubtitle.setText(configured ? ("Actualizado " + updatedAt) : "Vista previa (Demo)");
 
-        // 1. Liquidez
+        // 1. Hero Balance & Account Pills
         JSONObject liq = currentState.optJSONObject("liquidez");
         double liqTotal = liq != null ? liq.optDouble("total", 0) : 0;
-        tvLiquidezTotal.setText(FinanceStore.formatMxn(liqTotal));
+        tvHeroBalance.setText(FinanceStore.formatMxn(liqTotal));
 
-        liquidezContainer.removeAllViews();
+        JSONObject pres = currentState.optJSONObject("presupuesto");
+        double pRest = pres != null ? pres.optDouble("restante", 0) : 0;
+        tvHeroSub.setText("Presupuesto libre este mes: " + FinanceStore.formatMxn(pRest));
+        tvHeroSub.setTextColor(pRest < 0 ? COL_ROSE : COL_MUTED);
+
+        accountPillsRow.removeAllViews();
         if (liq != null) {
             JSONArray cuentas = liq.optJSONArray("cuentas");
             if (cuentas != null) {
-                LinearLayout currentRow = null;
                 for (int i = 0; i < cuentas.length(); i++) {
                     JSONObject c = cuentas.optJSONObject(i);
                     if (c == null) continue;
-                    if (i % 2 == 0) {
-                        currentRow = new LinearLayout(this);
-                        currentRow.setOrientation(LinearLayout.HORIZONTAL);
-                        if (i > 0) setTopMargin(currentRow, 8);
-                        liquidezContainer.addView(currentRow);
+                    LinearLayout pill = new LinearLayout(this);
+                    pill.setOrientation(LinearLayout.VERTICAL);
+                    pill.setPadding(dp(12), dp(8), dp(12), dp(8));
+                    GradientDrawable pg = new GradientDrawable();
+                    pg.setColor(COL_SURFACE);
+                    pg.setCornerRadius(dp(12));
+                    pg.setStroke(dp(1), COL_BORDER);
+                    pill.setBackground(pg);
+                    if (i > 0) {
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        lp.leftMargin = dp(8);
+                        pill.setLayoutParams(lp);
                     }
-                    LinearLayout cell = makeSubCard();
-                    LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    if (i % 2 == 0) cellLp.rightMargin = dp(4);
-                    else cellLp.leftMargin = dp(4);
-                    cell.setLayoutParams(cellLp);
-
-                    cell.addView(makeText(c.optString("nombre", ""), 12, COL_MUTED, false));
-                    TextView valTv = makeText(FinanceStore.formatMxn(c.optDouble("monto", 0)), 15, COL_TEXT, true);
-                    valTv.setPadding(0, dp(2), 0, 0);
-                    cell.addView(valTv);
-                    if (currentRow != null) currentRow.addView(cell);
+                    pill.addView(makeText(c.optString("nombre", ""), 10.5f, COL_MUTED, false));
+                    pill.addView(makeText(FinanceStore.formatMxn(c.optDouble("monto", 0)), 13, COL_TEXT, true));
+                    accountPillsRow.addView(pill);
                 }
             }
         }
 
-        // 2. Presupuesto Mensual
-        JSONObject pres = currentState.optJSONObject("presupuesto");
-        alertsContainer.removeAllViews();
+        // 2. Donut Chart & Budget Progress List
+        renderDonutAndBudget(pres);
+
+        // 3. Charts Tab (Flow + Daily Bar Chart + Top Categories)
+        renderChartsTab(pres);
+
+        // 4. Movements Tab
+        renderMovementsOnly();
+    }
+
+    private void renderDonutAndBudget(JSONObject pres) {
+        donutLegend.removeAllViews();
         budgetListContainer.removeAllViews();
 
+        List<ChartsView.Slice> slices = new ArrayList<>();
+        List<JSONObject> activeCats = new ArrayList<>();
+        double totalSpentOp = 0;
+
         if (pres != null) {
-            double ini = pres.optDouble("inicial", 0);
-            double act = pres.optDouble("actual", 0);
-            double rest = pres.optDouble("restante", 0);
-            double pct = pres.optDouble("pct", 0);
-
-            tvPresSummary.setText("Gastado " + FinanceStore.formatMxn(act)
-                    + " de " + FinanceStore.formatMxn(ini)
-                    + "  ·  Libre: " + FinanceStore.formatMxn(rest));
-
-            int mainBarColor = rest < 0 ? COL_DANGER : (pct >= 80 ? COL_WARN : COL_ACCENT);
-            updateProgressBar(pbPresTotal, (int) Math.round(Math.min(100, Math.max(0, pct))), mainBarColor);
-
-            JSONArray alertas = pres.optJSONArray("alertas");
-            if (alertas != null && alertas.length() > 0) {
-                for (int i = 0; i < alertas.length(); i++) {
-                    JSONObject a = alertas.optJSONObject(i);
-                    if (a == null) continue;
-                    boolean exceeded = "exceeded".equals(a.optString("status"));
-                    String msg = (exceeded ? "⚠ Presupuesto excedido en " : "⚡ Cerca del límite (")
-                            + (exceeded ? a.optString("concepto") + ": Libre " + FinanceStore.formatMxn(a.optDouble("restante", 0))
-                            : (int) a.optDouble("pct", 80) + "%) en " + a.optString("concepto"));
-                    TextView chip = makeAlertBanner(msg, exceeded);
-                    if (i > 0) setTopMargin(chip, 6);
-                    alertsContainer.addView(chip);
-                }
-            } else {
-                alertsContainer.addView(makeHealthyBanner("✓ Todas las categorías operativas están bajo control"));
-            }
-
+            totalSpentOp = pres.optDouble("actual", 0);
             JSONArray cats = pres.optJSONArray("categorias");
             if (cats != null) {
                 for (int i = 0; i < cats.length(); i++) {
-                    JSONObject cat = cats.optJSONObject(i);
-                    if (cat == null) continue;
-                    double cIni = cat.optDouble("inicial", 0);
-                    double cAct = cat.optDouble("actual", 0);
-                    double cRest = cat.optDouble("restante", 0);
-                    boolean op = cat.optBoolean("operativo", true);
-                    if (cIni == 0 && cAct == 0) continue; // ocultar filas 0/0 vacías para mantener limpieza visual
+                    JSONObject c = cats.optJSONObject(i);
+                    if (c == null) continue;
+                    boolean op = c.optBoolean("operativo", true);
+                    double act = c.optDouble("actual", 0);
+                    double ini = c.optDouble("inicial", 0);
+                    if (op && act > 0) activeCats.add(c);
 
-                    LinearLayout rowWrap = new LinearLayout(this);
-                    rowWrap.setOrientation(LinearLayout.VERTICAL);
-                    setTopMargin(rowWrap, 10);
+                    if (ini > 0 || act > 0) {
+                        LinearLayout row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.VERTICAL);
+                        setTopMargin(row, 10);
 
-                    LinearLayout topLine = new LinearLayout(this);
-                    topLine.setOrientation(LinearLayout.HORIZONTAL);
+                        LinearLayout head = new LinearLayout(this);
+                        head.setOrientation(LinearLayout.HORIZONTAL);
+                        TextView nameTv = makeText(c.optString("concepto", "") + (op ? "" : " · info"), 12.5f, COL_TEXT, true);
+                        nameTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                        String right = FinanceStore.formatMxn(act) + (ini > 0 ? " / " + FinanceStore.formatMxn(ini) : "");
+                        TextView valTv = makeText(right, 11.5f, COL_MUTED, false);
+                        head.addView(nameTv);
+                        head.addView(valTv);
+                        row.addView(head);
 
-                    String label = cat.optString("concepto", "") + (op ? "" : " (informativo)");
-                    TextView tvName = makeText(label, 13.5f, COL_TEXT, true);
-                    tvName.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                    String rightInfo = FinanceStore.formatMxn(cAct) + (cIni > 0 ? " / " + FinanceStore.formatMxn(cIni) : "");
-                    TextView tvNums = makeText(rightInfo, 13, COL_MUTED, false);
-                    topLine.addView(tvName);
-                    topLine.addView(tvNums);
-                    rowWrap.addView(topLine);
-
-                    if (cIni > 0) {
-                        String st = cat.optString("status", "ok");
-                        int cColor = "exceeded".equals(st) ? COL_DANGER : ("warning".equals(st) ? COL_WARN : COL_ACCENT);
-                        ProgressBar bar = makeHorizontalBar(cColor);
-                        setTopMargin(bar, 4);
-                        updateProgressBar(bar, (int) Math.round(Math.min(100, Math.max(0, cat.optDouble("pct", 0)))), cColor);
-                        rowWrap.addView(bar);
-
-                        TextView tvRem = makeText(
-                                cRest >= 0 ? ("Disponible: " + FinanceStore.formatMxn(cRest))
-                                        : ("Excedido por " + FinanceStore.formatMxn(Math.abs(cRest))),
-                                11.5f, cRest >= 0 ? COL_MUTED : Color.parseColor("#FCA5A5"), false);
-                        tvRem.setPadding(0, dp(2), 0, 0);
-                        rowWrap.addView(tvRem);
+                        if (ini > 0) {
+                            String st = c.optString("status", "ok");
+                            int color = "exceeded".equals(st) ? COL_ROSE : ("warning".equals(st) ? COL_WARN : COL_EMERALD);
+                            ProgressBar bar = makeThinBar(color);
+                            setTopMargin(bar, 5);
+                            setBarProgress(bar, (int) Math.round(Math.min(100, Math.max(0, c.optDouble("pct", 0)))), color);
+                            row.addView(bar);
+                        }
+                        budgetListContainer.addView(row);
                     }
-                    budgetListContainer.addView(rowWrap);
                 }
             }
         }
 
-        // 3. Movimientos
-        renderMovementsOnly();
+        // Sort spending categories descending for Donut top 5 + Otros
+        Collections.sort(activeCats, (a, b) -> Double.compare(b.optDouble("actual", 0), a.optDouble("actual", 0)));
+        double otrosSum = 0;
+        for (int i = 0; i < activeCats.size(); i++) {
+            JSONObject c = activeCats.get(i);
+            double v = c.optDouble("actual", 0);
+            if (i < 4) {
+                slices.add(new ChartsView.Slice(c.optString("concepto", ""), v, ChartsView.PALETTE[i]));
+            } else {
+                otrosSum += v;
+            }
+        }
+        if (otrosSum > 0) {
+            slices.add(new ChartsView.Slice("Otros", otrosSum, ChartsView.PALETTE[4]));
+        }
+
+        String centerFmt = totalSpentOp >= 1000
+                ? String.format("$%.1fk", totalSpentOp / 1000.0)
+                : String.format("$%.0f", totalSpentOp);
+        donutChart.setData(slices, centerFmt, "GASTADO");
+
+        double sliceTotal = 0;
+        for (ChartsView.Slice s : slices) sliceTotal += s.value;
+
+        for (int i = 0; i < slices.size(); i++) {
+            ChartsView.Slice s = slices.get(i);
+            LinearLayout lr = new LinearLayout(this);
+            lr.setOrientation(LinearLayout.HORIZONTAL);
+            lr.setGravity(Gravity.CENTER_VERTICAL);
+            if (i > 0) setTopMargin(lr, 6);
+
+            View dot = new View(this);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+            dLp.rightMargin = dp(8);
+            dot.setLayoutParams(dLp);
+            GradientDrawable dg = new GradientDrawable();
+            dg.setShape(GradientDrawable.OVAL);
+            dg.setColor(s.color);
+            dot.setBackground(dg);
+            lr.addView(dot);
+
+            TextView name = makeText(s.label, 12, COL_TEXT, false);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            lr.addView(name);
+
+            int pct = sliceTotal > 0 ? (int) Math.round((s.value / sliceTotal) * 100.0) : 0;
+            lr.addView(makeText(pct + "%", 11.5f, COL_MUTED, true));
+            donutLegend.addView(lr);
+        }
+
+        if (slices.isEmpty()) {
+            donutLegend.addView(makeText("Sin gastos registrados aún", 12, COL_MUTED, false));
+        }
+    }
+
+    private void renderChartsTab(JSONObject pres) {
+        JSONArray movs = currentState.optJSONArray("movimientos");
+        double totalIng = 0;
+        double totalGas = 0;
+        TreeMap<String, Double> byDay = new TreeMap<>();
+
+        if (movs != null) {
+            for (int i = 0; i < movs.length(); i++) {
+                JSONObject m = movs.optJSONObject(i);
+                if (m == null) continue;
+                double amt = m.optDouble("monto", 0);
+                if ("ingreso".equalsIgnoreCase(m.optString("tipo"))) {
+                    totalIng += amt;
+                } else {
+                    totalGas += amt;
+                    String dayKey = extractDayLabel(m.optString("fechaIso", m.optString("fecha", "")));
+                    if (!dayKey.isEmpty()) {
+                        Double prev = byDay.get(dayKey);
+                        byDay.put(dayKey, (prev == null ? 0 : prev) + amt);
+                    }
+                }
+            }
+        }
+
+        double net = totalIng - totalGas;
+        tvFlowNet.setText((net >= 0 ? "+" : "") + FinanceStore.formatMxn(net));
+        tvFlowNet.setTextColor(net >= 0 ? COL_EMERALD : COL_ROSE);
+        tvFlowIncome.setText(FinanceStore.formatMxn(totalIng));
+        tvFlowExpense.setText(FinanceStore.formatMxn(totalGas));
+
+        double maxFlow = Math.max(1, Math.max(totalIng, totalGas));
+        setBarProgress(pbFlowIncome, (int) Math.round((totalIng / maxFlow) * 100), COL_EMERALD);
+        setBarProgress(pbFlowExpense, (int) Math.round((totalGas / maxFlow) * 100), COL_ROSE);
+
+        // Last 7 active spending days
+        List<Map.Entry<String, Double>> entries = new ArrayList<>(byDay.entrySet());
+        int start = Math.max(0, entries.size() - 7);
+        List<ChartsView.BarPoint> bars = new ArrayList<>();
+        for (int i = start; i < entries.size(); i++) {
+            bars.add(new ChartsView.BarPoint(entries.get(i).getKey(), entries.get(i).getValue()));
+        }
+        dailyBarChart.setData(bars);
+
+        // Top categories ranking
+        topCatsContainer.removeAllViews();
+        List<JSONObject> sorted = new ArrayList<>();
+        if (pres != null && pres.optJSONArray("categorias") != null) {
+            JSONArray arr = pres.optJSONArray("categorias");
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject c = arr.optJSONObject(i);
+                if (c != null && c.optDouble("actual", 0) > 0 && c.optBoolean("operativo", true)) {
+                    sorted.add(c);
+                }
+            }
+        }
+        Collections.sort(sorted, (a, b) -> Double.compare(b.optDouble("actual", 0), a.optDouble("actual", 0)));
+        double maxCat = sorted.isEmpty() ? 1 : sorted.get(0).optDouble("actual", 1);
+
+        for (int i = 0; i < Math.min(5, sorted.size()); i++) {
+            JSONObject c = sorted.get(i);
+            double amt = c.optDouble("actual", 0);
+            int color = ChartsView.PALETTE[i % ChartsView.PALETTE.length];
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            if (i > 0) setTopMargin(row, 10);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            TextView lbl = makeText((i + 1) + ".  " + c.optString("concepto", ""), 12.5f, COL_TEXT, true);
+            lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(lbl);
+            top.addView(makeText(FinanceStore.formatMxn(amt), 12.5f, COL_TEXT, true));
+            row.addView(top);
+
+            ProgressBar b = makeThinBar(color);
+            setTopMargin(b, 5);
+            setBarProgress(b, (int) Math.round((amt / maxCat) * 100), color);
+            row.addView(b);
+            topCatsContainer.addView(row);
+        }
+        if (sorted.isEmpty()) {
+            topCatsContainer.addView(makeText("Registra gastos para ver tu ranking de categorías.", 12, COL_MUTED, false));
+        }
     }
 
     private void renderMovementsOnly() {
         if (currentState == null) return;
         movementsContainer.removeAllViews();
 
-        String typeLabel = "todos".equals(filterType) ? "Todos"
+        String tLbl = "todos".equals(filterType) ? "Todos"
                 : ("gasto".equals(filterType) ? "Gastos" : "Ingresos");
-        btnTypeFilter.setText("Tipo: " + typeLabel);
+        btnTypeFilter.setText("Tipo: " + tLbl);
         btnCatFilter.setText("Cat: " + (filterCategory.isEmpty() ? "Todas" : filterCategory));
         btnPayFilter.setText("Pago: " + (filterPayment.isEmpty() ? "Todos" : filterPayment));
 
         JSONArray movs = currentState.optJSONArray("movimientos");
         int count = 0;
-        double sumGastos = 0;
-        double sumIngresos = 0;
+        double sumG = 0;
+        double sumI = 0;
 
         if (movs != null) {
             for (int i = 0; i < movs.length(); i++) {
@@ -446,82 +758,93 @@ public class MainActivity extends Activity {
                 if (!"todos".equals(filterType) && !filterType.equalsIgnoreCase(tipo)) continue;
                 if (!filterCategory.isEmpty() && !filterCategory.equalsIgnoreCase(cat)) continue;
                 if (!filterPayment.isEmpty() && !filterPayment.equalsIgnoreCase(pay)) continue;
-                if (!filterQuery.isEmpty()) {
-                    String hay = (desc + " " + cat + " " + pay).toLowerCase();
-                    if (!hay.contains(filterQuery)) continue;
-                }
+                if (!filterQuery.isEmpty() && !(desc + " " + cat + " " + pay).toLowerCase().contains(filterQuery)) continue;
 
                 double amt = m.optDouble("monto", 0);
-                if ("ingreso".equalsIgnoreCase(tipo)) sumIngresos += amt;
-                else sumGastos += amt;
+                boolean isInc = "ingreso".equalsIgnoreCase(tipo);
+                if (isInc) sumI += amt; else sumG += amt;
 
-                if (count < 50) {
-                    LinearLayout row = makeSubCard();
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    if (count > 0) setTopMargin(row, 8);
+                if (count < 60) {
+                    LinearLayout card = makeCard(COL_CARD, COL_BORDER);
+                    card.setOrientation(LinearLayout.HORIZONTAL);
+                    card.setGravity(Gravity.CENTER_VERTICAL);
+                    card.setPadding(dp(12), dp(11), dp(14), dp(11));
+                    if (count > 0) setTopMargin(card, 7);
 
-                    LinearLayout left = new LinearLayout(this);
-                    left.setOrientation(LinearLayout.VERTICAL);
-                    left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    // Minimalist circular initial badge
+                    String badgeChar = cat.isEmpty() ? "M" : cat.substring(0, 1).toUpperCase();
+                    TextView badge = makeText(badgeChar, 13, isInc ? COL_EMERALD : COL_ROSE, true);
+                    badge.setGravity(Gravity.CENTER);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setShape(GradientDrawable.OVAL);
+                    bg.setColor(isInc ? Color.parseColor("#112A22") : Color.parseColor("#2B161E"));
+                    badge.setBackground(bg);
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                    bLp.rightMargin = dp(11);
+                    badge.setLayoutParams(bLp);
+                    card.addView(badge);
 
-                    TextView title = makeText(desc, 14, COL_TEXT, true);
-                    String meta = m.optString("fecha", "") + "  ·  " + cat + "  ·  " + pay;
-                    TextView sub = makeText(meta, 12, COL_MUTED, false);
-                    sub.setPadding(0, dp(2), 0, 0);
-                    left.addView(title);
-                    left.addView(sub);
+                    LinearLayout mid = new LinearLayout(this);
+                    mid.setOrientation(LinearLayout.VERTICAL);
+                    mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    TextView dt = makeText(desc, 13.5f, COL_TEXT, true);
+                    dt.setSingleLine(true);
+                    dt.setEllipsize(TextUtils.TruncateAt.END);
+                    mid.addView(dt);
+                    mid.addView(makeText(m.optString("fecha", "") + " · " + cat + " · " + pay, 11, COL_MUTED, false));
+                    card.addView(mid);
 
-                    boolean isIncome = "ingreso".equalsIgnoreCase(tipo);
-                    TextView amountTv = makeText(
-                            (isIncome ? "+" : "-") + FinanceStore.formatMxn(amt),
-                            14, isIncome ? COL_ACCENT : COL_TEXT, true);
-
-                    row.addView(left);
-                    row.addView(amountTv);
-                    movementsContainer.addView(row);
+                    TextView amtTv = makeText((isInc ? "+" : "-") + FinanceStore.formatMxn(amt),
+                            13.5f, isInc ? COL_EMERALD : COL_TEXT, true);
+                    card.addView(amtTv);
+                    movementsContainer.addView(card);
                 }
                 count++;
             }
         }
 
         if (count == 0) {
-            TextView empty = makeText("No hay movimientos con los filtros seleccionados.", 13, COL_MUTED, false);
-            empty.setPadding(0, dp(8), 0, dp(8));
-            movementsContainer.addView(empty);
             tvMovSummary.setText("0 movimientos encontrados");
+            TextView empty = makeText("Sin movimientos para estos filtros.", 12.5f, COL_MUTED, false);
+            empty.setPadding(dp(8), dp(14), dp(8), dp(14));
+            movementsContainer.addView(empty);
         } else {
-            String summary = count + " mov.  ·  Gastos: " + FinanceStore.formatMxn(sumGastos);
-            if (sumIngresos > 0) {
-                summary += "  ·  Ingresos: +" + FinanceStore.formatMxn(sumIngresos);
-            }
-            tvMovSummary.setText(summary);
+            String s = count + " mov. · Gastos: " + FinanceStore.formatMxn(sumG);
+            if (sumI > 0) s += " · Ingresos: +" + FinanceStore.formatMxn(sumI);
+            tvMovSummary.setText(s);
         }
     }
 
+    private void openQuickCapture(String mode) {
+        Intent intent = new Intent(this, QuickCaptureActivity.class);
+        intent.putExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION, mode);
+        startActivityForResult(intent, REQ_QUICK_CAPTURE);
+        overridePendingTransition(0, 0);
+    }
+
     private void syncFromSheet(final String sheetOverride, final boolean showToast) {
-        tvSubtitle.setText("Sincronizando con Google Sheets...");
-        final ContextHolder holder = new ContextHolder(this);
+        tvSubtitle.setText("Sincronizando...");
+        final android.content.Context appCtx = getApplicationContext();
         executor.execute(() -> {
             try {
-                final JSONObject res = FinanceStore.fetchSummary(holder.ctx, sheetOverride);
-                FinanzasWidgetProvider.updateAllWidgetsFromCache(holder.ctx);
+                final JSONObject res = FinanceStore.fetchSummary(appCtx, sheetOverride);
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(appCtx);
                 mainHandler.post(() -> {
                     if (res.optBoolean("ok", false)) {
                         currentState = res;
                         renderState();
                         if (showToast) {
-                            Toast.makeText(MainActivity.this, "Sincronizado con Google Sheets", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(MainActivity.this, "Actualizado ✓", Toast.LENGTH_SHORT).show();
                         }
                     } else {
-                        tvSubtitle.setText("Error de sincronización");
-                        Toast.makeText(MainActivity.this, res.optString("error", "Error desconocido"), Toast.LENGTH_LONG).show();
+                        tvSubtitle.setText("Error al sincronizar");
+                        Toast.makeText(MainActivity.this, res.optString("error", "Error"), Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (final Exception e) {
                 mainHandler.post(() -> {
-                    tvSubtitle.setText("Sin conexión o URL inválida");
-                    Toast.makeText(MainActivity.this, "No se pudo conectar: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    tvSubtitle.setText("Sin conexión");
+                    Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
         });
@@ -533,7 +856,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
 
         TextView help = new TextView(this);
-        help.setText("Pega la URL (/exec) generada al implementar Code.gs como Aplicación Web en tu Google Sheet \"Registro de Movimientos\":");
+        help.setText("Pega la URL (/exec) de tu Google Apps Script (Code.gs):");
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         box.addView(help);
 
@@ -544,7 +867,7 @@ public class MainActivity extends Activity {
         box.addView(etUrl);
 
         final EditText etToken = new EditText(this);
-        etToken.setHint("PIN / API_TOKEN opcional (dejar vacío si no usas)");
+        etToken.setHint("PIN opcional (vacío si no usas)");
         etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etToken.setText(FinanceStore.getApiToken(this));
         box.addView(etToken);
@@ -552,14 +875,13 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Conectar Google Sheet")
                 .setView(box)
-                .setPositiveButton("Guardar y Sincronizar", (d, w) -> {
+                .setPositiveButton("Guardar", (d, w) -> {
                     String url = etUrl.getText().toString().trim();
                     String token = etToken.getText().toString().trim();
                     FinanceStore.saveConfig(this, url, token, "auto");
                     if (url.isEmpty()) {
                         FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
                         renderState();
-                        Toast.makeText(this, "Modo Vista Previa activo", Toast.LENGTH_SHORT).show();
                     } else {
                         syncFromSheet("auto", true);
                     }
@@ -573,44 +895,31 @@ public class MainActivity extends Activity {
         JSONArray sheetsArr = currentState.optJSONArray("sheets");
         final List<String> options = new ArrayList<>();
         if (sheetsArr != null) {
-            for (int i = 0; i < sheetsArr.length(); i++) {
-                options.add(sheetsArr.optString(i));
-            }
+            for (int i = 0; i < sheetsArr.length(); i++) options.add(sheetsArr.optString(i));
         }
         final String suggested = currentState.optString("suggestedCurrentMonth", "");
         final boolean hasCurrent = currentState.optBoolean("hasCurrentMonthSheet", true);
-        final String createOption = (!suggested.isEmpty() && !hasCurrent && FinanceStore.isConfigured(this))
-                ? ("+ Crear pestaña \"" + suggested + "\" desde Datos")
-                : null;
-        if (createOption != null) {
-            options.add(createOption);
-        }
-
+        final String createOpt = (!suggested.isEmpty() && !hasCurrent && FinanceStore.isConfigured(this))
+                ? ("+ Crear \"" + suggested + "\"") : null;
+        if (createOpt != null) options.add(createOpt);
         if (options.isEmpty()) return;
-        String[] items = options.toArray(new String[0]);
+
+        final String[] items = options.toArray(new String[0]);
         new AlertDialog.Builder(this)
-                .setTitle("Seleccionar pestaña del mes")
+                .setTitle("Elegir mes")
                 .setItems(items, (d, which) -> {
                     String picked = items[which];
-                    if (createOption != null && createOption.equals(picked)) {
+                    if (createOpt != null && createOpt.equals(picked)) {
                         createMonthSheet(suggested);
                     } else {
                         FinanceStore.setSelectedSheet(this, picked);
-                        if (FinanceStore.isConfigured(this)) {
-                            syncFromSheet(picked, true);
-                        } else {
-                            try {
-                                currentState.put("activeSheet", picked);
-                                renderState();
-                            } catch (Exception ignored) {}
-                        }
+                        if (FinanceStore.isConfigured(this)) syncFromSheet(picked, true);
                     }
                 })
                 .show();
     }
 
     private void createMonthSheet(final String monthName) {
-        Toast.makeText(this, "Creando pestaña " + monthName + "...", Toast.LENGTH_SHORT).show();
         executor.execute(() -> {
             try {
                 JSONObject payload = new JSONObject();
@@ -623,9 +932,6 @@ public class MainActivity extends Activity {
                         FinanceStore.setSelectedSheet(MainActivity.this, res.optString("activeSheet", monthName));
                         currentState = res;
                         renderState();
-                        Toast.makeText(MainActivity.this, "Pestaña " + monthName + " lista", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(MainActivity.this, res.optString("error", "No se pudo crear"), Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (final Exception e) {
@@ -634,188 +940,56 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void showAddMovementDialog(final String mode) {
-        final boolean isExpense = "gasto".equals(mode);
-        String activeSheet = currentState != null ? currentState.optString("activeSheet", "Datos") : "Datos";
-
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20), dp(12), dp(20), dp(6));
-
-        final EditText etMonto = new EditText(this);
-        etMonto.setHint("Monto en MXN (ej. 350.00)");
-        etMonto.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        form.addView(etMonto);
-
-        JSONObject catalogos = currentState != null ? currentState.optJSONObject("catalogos") : null;
-
-        final Spinner spCategoria = new Spinner(this);
-        if (isExpense) {
-            TextView lblCat = new TextView(this);
-            lblCat.setText("Categoría:");
-            lblCat.setPadding(0, dp(8), 0, dp(2));
-            form.addView(lblCat);
-            List<String> cats = jsonArrayToList(
-                    catalogos != null ? catalogos.optJSONArray("categorias") : null,
-                    new String[]{"Comida", "Servicios", "Hijas", "Gasolina", "Entretenimiento", "Salud", "Auto", "Ropa", "Tarjetas de Credito", "Inversión"});
-            spCategoria.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, cats));
-            form.addView(spCategoria);
-        }
-
-        final EditText etDesc = new EditText(this);
-        etDesc.setHint(isExpense ? "Descripción (ej. Supermercado, Luz...)" : "Concepto (ej. Nómina, Reembolso...)");
-        etDesc.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        form.addView(etDesc);
-
-        TextView lblPay = new TextView(this);
-        lblPay.setText(isExpense ? "Método de Pago:" : "Cuenta Destino:");
-        lblPay.setPadding(0, dp(8), 0, dp(2));
-        form.addView(lblPay);
-
-        final Spinner spMetodo = new Spinner(this);
-        List<String> methods = isExpense
-                ? jsonArrayToList(catalogos != null ? catalogos.optJSONArray("metodosPago") : null,
-                    new String[]{"Efectivo", "Nomina", "TC Banorte Clasic", "TC Amex", "Vales Despensa"})
-                : jsonArrayToList(catalogos != null ? catalogos.optJSONArray("destinosIngreso") : null,
-                    new String[]{"Nomina", "Efectivo", "Cetes", "GBM", "Vales Despensa"});
-        spMetodo.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, methods));
-        form.addView(spMetodo);
-
-        final EditText etFecha = new EditText(this);
-        etFecha.setHint("Fecha (YYYY-MM-DD)");
-        etFecha.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
-        etFecha.setText(FinanceStore.todayIso());
-        form.addView(etFecha);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle((isExpense ? "Registrar Gasto · " : "Registrar Ingreso · ") + activeSheet)
-                .setView(form)
-                .setPositiveButton("Guardar", null)
-                .setNegativeButton("Cancelar", null)
-                .create();
-
-        dialog.setOnShowListener(dlg -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String rawMonto = etMonto.getText().toString().trim().replace(",", "");
-                double monto;
-                try {
-                    monto = Double.parseDouble(rawMonto);
-                } catch (NumberFormatException ex) {
-                    etMonto.setError("Ingresa un monto válido");
-                    return;
-                }
-                if (monto <= 0) {
-                    etMonto.setError("El monto debe ser mayor a 0");
-                    return;
-                }
-                String desc = etDesc.getText().toString().trim();
-                if (TextUtils.isEmpty(desc)) {
-                    etDesc.setError("Escribe una breve descripción");
-                    return;
-                }
-                String metodo = spMetodo.getSelectedItem() != null ? spMetodo.getSelectedItem().toString() : "Efectivo";
-                String cat = (isExpense && spCategoria.getSelectedItem() != null)
-                        ? spCategoria.getSelectedItem().toString() : "Ingreso";
-                String fecha = etFecha.getText().toString().trim();
-
-                dialog.dismiss();
-                submitMovement(isExpense, activeSheet, monto, cat, desc, metodo, fecha);
-            });
-        });
-
-        dialog.show();
-        etMonto.requestFocus();
-    }
-
-    private void submitMovement(final boolean isExpense, final String sheet, final double monto,
-                                final String categoria, final String desc, final String metodo, final String fecha) {
-        tvSubtitle.setText("Guardando movimiento...");
-        executor.execute(() -> {
-            try {
-                JSONObject payload = new JSONObject();
-                payload.put("action", isExpense ? "addExpense" : "addIncome");
-                payload.put("sheet", sheet);
-                payload.put("monto", monto);
-                payload.put("fecha", fecha);
-                if (isExpense) {
-                    payload.put("categoria", categoria);
-                    payload.put("descripcion", desc);
-                    payload.put("metodoPago", metodo);
-                } else {
-                    payload.put("concepto", desc);
-                    payload.put("destino", metodo);
-                }
-
-                final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
-                FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
-
-                mainHandler.post(() -> {
-                    if (res.optBoolean("ok", false)) {
-                        currentState = res;
-                        renderState();
-                        String msg = res.optString("message", "Movimiento guardado y widget actualizado");
-                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
-                    } else {
-                        renderState();
-                        Toast.makeText(MainActivity.this, res.optString("error", "Error al guardar"), Toast.LENGTH_LONG).show();
-                    }
-                });
-            } catch (final Exception e) {
-                mainHandler.post(() -> {
-                    renderState();
-                    Toast.makeText(MainActivity.this, "No se pudo guardar: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
-        });
-    }
-
-    private void cycleTypeFilter() {
-        if ("todos".equals(filterType)) filterType = "gasto";
-        else if ("gasto".equals(filterType)) filterType = "ingreso";
-        else filterType = "todos";
-        renderMovementsOnly();
-    }
-
     private void showCategoryFilterDialog() {
-        JSONObject catalogos = currentState != null ? currentState.optJSONObject("catalogos") : null;
+        JSONObject catObj = currentState != null ? currentState.optJSONObject("catalogos") : null;
         List<String> list = new ArrayList<>();
-        list.add("Todas las categorías");
-        list.addAll(jsonArrayToList(catalogos != null ? catalogos.optJSONArray("categorias") : null, new String[]{"Comida", "Servicios", "Hijas"}));
+        list.add("Todas");
+        list.addAll(jsonArrayToList(catObj != null ? catObj.optJSONArray("categorias") : null,
+                new String[]{"Comida", "Servicios", "Hijas", "Gasolina"}));
         list.add("Ingreso");
-        String[] items = list.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("Filtrar por categoría")
+        final String[] items = list.toArray(new String[0]);
+        new AlertDialog.Builder(this).setTitle("Categoría")
                 .setItems(items, (d, which) -> {
                     filterCategory = (which == 0) ? "" : items[which];
                     renderMovementsOnly();
-                })
-                .show();
+                }).show();
     }
 
     private void showPaymentFilterDialog() {
-        JSONObject catalogos = currentState != null ? currentState.optJSONObject("catalogos") : null;
+        JSONObject catObj = currentState != null ? currentState.optJSONObject("catalogos") : null;
         List<String> list = new ArrayList<>();
-        list.add("Todos los métodos de pago");
-        list.addAll(jsonArrayToList(catalogos != null ? catalogos.optJSONArray("metodosPago") : null, new String[]{"Nomina", "Efectivo", "TC Banorte Clasic", "TC Amex"}));
-        String[] items = list.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("Filtrar por método de pago")
+        list.add("Todos");
+        list.addAll(jsonArrayToList(catObj != null ? catObj.optJSONArray("metodosPago") : null,
+                new String[]{"Nomina", "Efectivo", "TC Banorte Clasic", "TC Amex"}));
+        final String[] items = list.toArray(new String[0]);
+        new AlertDialog.Builder(this).setTitle("Método de pago")
                 .setItems(items, (d, which) -> {
                     filterPayment = (which == 0) ? "" : items[which];
                     renderMovementsOnly();
-                })
-                .show();
+                }).show();
+    }
+
+    private String extractDayLabel(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        if (raw.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+            return raw.substring(8, 10);
+        }
+        String[] p = raw.split("/");
+        if (p.length >= 2) {
+            return p[0].length() == 1 ? "0" + p[0] : p[0];
+        }
+        return "";
     }
 
     private List<String> jsonArrayToList(JSONArray arr, String[] fallback) {
         List<String> out = new ArrayList<>();
-        if (arr != null && arr.length() > 0) {
+        if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
-                String val = arr.optString(i, "").trim();
-                if (!val.isEmpty() && !out.contains(val)) out.add(val);
+                String v = arr.optString(i, "").trim();
+                if (!v.isEmpty() && !out.contains(v)) out.add(v);
             }
         }
-        if (out.isEmpty() && fallback != null) {
+        if (out.isEmpty()) {
             for (String f : fallback) out.add(f);
         }
         return out;
@@ -823,31 +997,20 @@ public class MainActivity extends Activity {
 
     // --- UI Helpers ---
 
-    private LinearLayout makeCard(int bgColor, int strokeColor) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(15), dp(16), dp(15));
+    private LinearLayout makeCard(int bg, int stroke) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(15), dp(16), dp(15));
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(bgColor);
-        gd.setCornerRadius(dp(16));
-        gd.setStroke(dp(1), strokeColor);
-        card.setBackground(gd);
-        return card;
-    }
-
-    private LinearLayout makeSubCard() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(COL_SURFACE_2);
-        gd.setCornerRadius(dp(12));
-        box.setBackground(gd);
-        return box;
+        gd.setColor(bg);
+        gd.setCornerRadius(dp(18));
+        gd.setStroke(dp(1), stroke);
+        c.setBackground(gd);
+        return c;
     }
 
     private TextView makeSectionLabel(String text) {
-        TextView tv = makeText(text, 11, COL_MUTED, true);
+        TextView tv = makeText(text, 10.5f, COL_MUTED, true);
         tv.setLetterSpacing(0.06f);
         return tv;
     }
@@ -861,104 +1024,58 @@ public class MainActivity extends Activity {
         return tv;
     }
 
-    private TextView makePillButton(String text, int bg, int fg) {
-        TextView tv = makeText(text, 13, fg, true);
+    private TextView makePill(String text, int bg, int fg) {
+        TextView tv = makeText(text, 12, fg, true);
         tv.setPadding(dp(11), dp(7), dp(11), dp(7));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bg);
-        gd.setCornerRadius(dp(10));
+        gd.setCornerRadius(dp(999));
         gd.setStroke(dp(1), COL_BORDER);
         tv.setBackground(gd);
         return tv;
     }
 
-    private TextView makeFilterChip(String text) {
-        TextView tv = makeText(text, 12, COL_TEXT, true);
-        tv.setPadding(dp(10), dp(7), dp(10), dp(7));
-        tv.setSingleLine(true);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(COL_SURFACE_2);
-        gd.setCornerRadius(dp(10));
-        gd.setStroke(dp(1), COL_BORDER);
-        tv.setBackground(gd);
-        return tv;
-    }
-
-    private TextView makeActionButton(String text, int bg, int fg) {
-        TextView tv = makeText(text, 14.5f, fg, true);
+    private TextView makeIconBtn(String sym) {
+        TextView tv = makeText(sym, 14, COL_TEXT, true);
         tv.setGravity(Gravity.CENTER);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(bg);
-        gd.setCornerRadius(dp(12));
-        if (bg == COL_SURFACE_2) {
-            gd.setStroke(dp(1), COL_BORDER);
-        }
+        gd.setColor(COL_SURFACE);
+        gd.setCornerRadius(dp(999));
+        gd.setStroke(dp(1), COL_BORDER);
         tv.setBackground(gd);
         return tv;
     }
 
-    private EditText makeInput(String hint, int inputType) {
-        EditText et = new EditText(this);
-        et.setHint(hint);
-        et.setHintTextColor(COL_MUTED);
-        et.setTextColor(COL_TEXT);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        et.setInputType(inputType);
-        et.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(COL_SURFACE_2);
-        gd.setCornerRadius(dp(10));
-        gd.setStroke(dp(1), COL_BORDER);
-        et.setBackground(gd);
-        return et;
+    private TextView makeNavItem(String label) {
+        TextView tv = makeText(label, 12.5f, COL_MUTED, false);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(0, dp(9), 0, dp(9));
+        tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return tv;
     }
 
-    private ProgressBar makeHorizontalBar(int fillColor) {
+    private ProgressBar makeThinBar(int color) {
         ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        pb.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        pb.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5)));
         pb.setMax(100);
-        updateProgressBar(pb, 0, fillColor);
+        setBarProgress(pb, 0, color);
         return pb;
     }
 
-    private void updateProgressBar(ProgressBar pb, int progress, int fillColor) {
+    private void setBarProgress(ProgressBar pb, int progress, int fillColor) {
         GradientDrawable track = new GradientDrawable();
-        track.setColor(COL_SURFACE_2);
+        track.setColor(Color.parseColor("#1A2330"));
         track.setCornerRadius(dp(6));
-
         GradientDrawable fill = new GradientDrawable();
         fill.setColor(fillColor);
         fill.setCornerRadius(dp(6));
         ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
-
         LayerDrawable layers = new LayerDrawable(new Drawable[]{track, clip});
         layers.setId(0, android.R.id.background);
         layers.setId(1, android.R.id.progress);
         pb.setProgressDrawable(layers);
         pb.setProgress(progress);
-    }
-
-    private TextView makeAlertBanner(String text, boolean danger) {
-        TextView tv = makeText(text, 12, danger ? Color.parseColor("#FECACA") : Color.parseColor("#FDE68A"), true);
-        tv.setPadding(dp(11), dp(8), dp(11), dp(8));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(danger ? Color.parseColor("#2F181D") : Color.parseColor("#2E2412"));
-        gd.setCornerRadius(dp(10));
-        gd.setStroke(dp(1), danger ? Color.parseColor("#6E2832") : Color.parseColor("#78551B"));
-        tv.setBackground(gd);
-        return tv;
-    }
-
-    private TextView makeHealthyBanner(String text) {
-        TextView tv = makeText(text, 12, Color.parseColor("#A7F3D0"), true);
-        tv.setPadding(dp(11), dp(8), dp(11), dp(8));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor("#112E28"));
-        gd.setCornerRadius(dp(10));
-        gd.setStroke(dp(1), Color.parseColor("#1D594A"));
-        tv.setBackground(gd);
-        return tv;
     }
 
     private View makeDivider() {
@@ -985,10 +1102,5 @@ public class MainActivity extends Activity {
     private int dp(int val) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, val, getResources().getDisplayMetrics()));
-    }
-
-    private static class ContextHolder {
-        final android.content.Context ctx;
-        ContextHolder(Activity a) { this.ctx = a.getApplicationContext(); }
     }
 }
