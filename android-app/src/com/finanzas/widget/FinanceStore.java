@@ -31,8 +31,13 @@ public class FinanceStore {
         return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    public static String normalizeUrl(String raw) {
+        if (raw == null) return "";
+        return raw.replace("\n", "").replace("\r", "").replace(" ", "").trim();
+    }
+
     public static String getScriptUrl(Context ctx) {
-        return prefs(ctx).getString(KEY_SCRIPT_URL, "").trim();
+        return normalizeUrl(prefs(ctx).getString(KEY_SCRIPT_URL, ""));
     }
 
     public static String getApiToken(Context ctx) {
@@ -45,7 +50,7 @@ public class FinanceStore {
 
     public static void saveConfig(Context ctx, String url, String token, String sheet) {
         SharedPreferences.Editor ed = prefs(ctx).edit();
-        ed.putString(KEY_SCRIPT_URL, url == null ? "" : url.trim());
+        ed.putString(KEY_SCRIPT_URL, normalizeUrl(url));
         ed.putString(KEY_API_TOKEN, token == null ? "" : token.trim());
         if (sheet != null && !sheet.isEmpty()) {
             ed.putString(KEY_SELECTED_SHEET, sheet);
@@ -60,6 +65,24 @@ public class FinanceStore {
     public static boolean isConfigured(Context ctx) {
         String url = getScriptUrl(ctx);
         return url.startsWith("https://") || url.startsWith("http://");
+    }
+
+    public static String validateScriptUrl(String rawUrl) {
+        String url = normalizeUrl(rawUrl);
+        if (url.isEmpty()) return null; // empty = demo mode
+        if (url.contains("docs.google.com/spreadsheets")) {
+            return "Pegaste el enlace de tu hoja de cálculo, no la URL del Apps Script. Ve a Extensiones → Apps Script → Implementar → Nueva implementación y copia la URL que termina en /exec.";
+        }
+        if (url.endsWith("/dev") || url.contains("/dev?")) {
+            return "Tu URL termina en /dev (modo prueba). Debes usar 'Implementar → Nueva implementación → Aplicación web' y copiar la URL que termina en /exec.";
+        }
+        if (url.endsWith("/edit") || url.contains("/edit?") || url.contains("/projects/")) {
+            return "Pegaste la URL del editor (/edit). Debes hacer clic en 'Implementar → Nueva implementación → Aplicación web' y copiar la URL que termina en /exec.";
+        }
+        if (!url.startsWith("https://")) {
+            return "La URL debe comenzar con https://script.google.com/... y terminar en /exec.";
+        }
+        return null;
     }
 
     public static void saveCachedJson(Context ctx, JSONObject json) {
@@ -100,6 +123,10 @@ public class FinanceStore {
         if (baseUrl.isEmpty()) {
             return getCachedOrDemoJson(ctx);
         }
+        String urlErr = validateScriptUrl(baseUrl);
+        if (urlErr != null) {
+            throw new Exception(urlErr);
+        }
         String token = getApiToken(ctx);
         String sheet = (sheetOverride != null && !sheetOverride.isEmpty())
                 ? sheetOverride
@@ -113,7 +140,11 @@ public class FinanceStore {
         }
 
         String responseText = executeHttpWithRedirects(fullUrl, "GET", null);
-        JSONObject obj = new JSONObject(responseText);
+        String trimmed = responseText.trim();
+        if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.startsWith("<HTML")) {
+            throw new Exception("Google devolvió una página de inicio de sesión en lugar de datos. Asegúrate de usar la URL /exec y elegir 'Quién tiene acceso: Cualquier persona' en Implementar → Administrar implementaciones.");
+        }
+        JSONObject obj = new JSONObject(trimmed);
         if (obj.optBoolean("ok", false)) {
             saveCachedJson(ctx, obj);
             String active = obj.optString("activeSheet", "");
@@ -134,12 +165,20 @@ public class FinanceStore {
         if (baseUrl.isEmpty()) {
             return applyLocalDemoMutation(ctx, payload);
         }
+        String urlErr = validateScriptUrl(baseUrl);
+        if (urlErr != null) {
+            throw new Exception(urlErr);
+        }
         String token = getApiToken(ctx);
         if (!token.isEmpty()) {
             payload.put("token", token);
         }
         String responseText = executeHttpWithRedirects(baseUrl, "POST", payload.toString());
-        JSONObject obj = new JSONObject(responseText);
+        String trimmed = responseText.trim();
+        if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.startsWith("<HTML")) {
+            throw new Exception("Google devolvió una página de inicio de sesión en lugar de datos. Verifica que la URL termine en /exec y que el acceso sea 'Cualquier persona'.");
+        }
+        JSONObject obj = new JSONObject(trimmed);
         if (obj.optBoolean("ok", false)) {
             saveCachedJson(ctx, obj);
         }
