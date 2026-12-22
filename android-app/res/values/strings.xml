@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mis Finanzas</string>
+    <string name="widget_name">Mis Finanzas · Resumen</string>
+    <string name="widget_description">Liquidez actual, presupuesto mensual con alertas y botones rápidos hacia tu Google Sheet.</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Inner slate card strictly inside 66dp adaptive-icon safe zone -->
+    <path
+        android:fillColor="#162538"
+        android:pathData="M30,29L78,29A7,7 0,0 1,85 36L85,72A7,7 0,0 1,78 79L30,79A7,7 0,0 1,23 72L23,36A7,7 0,0 1,30 29z" />
+    <!-- Ascending emerald finance bars (#10B981) -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M30,57h9v14h-9zM43,47h9v24h-9zM56,37h9v34h-9z" />
+    <!-- Mint emerald coin accent (#34D399) -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M74,44m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+</vector>

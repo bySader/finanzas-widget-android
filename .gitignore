@@ -1,0 +1,6 @@
+# Keystores y artefactos temporales de compilación
+*.jks
+*.keystore
+*.idsig
+android-app/build/
+MisFinanzasWidget.apk
