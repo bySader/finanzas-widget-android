@@ -78,7 +78,9 @@ public class QuickCaptureActivity extends Activity {
     private HorizontalScrollView catScroll;
     private LinearLayout catChipRow;
     private TextView tvMethodLabel;
+    private HorizontalScrollView methodScroll;
     private LinearLayout methodChipRow;
+    private LinearLayout pendingBanner;
     private EditText etNote;
     private TextView btnSave;
 
@@ -88,35 +90,55 @@ public class QuickCaptureActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         state = FinanceStore.getCachedOrDemoJson(this);
 
-        android.content.Intent intent = getIntent();
+        setContentView(buildUi());
+        applyIntentPrefill(getIntent());
+        animateIn();
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        state = FinanceStore.getCachedOrDemoJson(this);
+        applyIntentPrefill(intent);
+    }
+
+    private void applyIntentPrefill(android.content.Intent intent) {
         String mode = intent != null ? intent.getStringExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION) : "gasto";
         isExpense = !"ingreso".equals(mode);
-
+        amountBuffer = "";
+        pendingDetectionId = "";
         initDefaultsFromState();
 
-        String preAmount = null;
-        String preDesc = null;
+        String preDesc = "";
         if (intent != null) {
-            preAmount = intent.getStringExtra(EXTRA_PREFILL_AMOUNT);
-            preDesc = intent.getStringExtra(EXTRA_PREFILL_DESC);
+            String preAmount = intent.getStringExtra(EXTRA_PREFILL_AMOUNT);
+            String descExtra = intent.getStringExtra(EXTRA_PREFILL_DESC);
             String preCat = intent.getStringExtra(EXTRA_PREFILL_CAT);
             String preMethod = intent.getStringExtra(EXTRA_PREFILL_METHOD);
             String pid = intent.getStringExtra(EXTRA_PENDING_ID);
+
             if (!TextUtils.isEmpty(preAmount)) amountBuffer = preAmount.trim();
-            if (!TextUtils.isEmpty(preCat)) selectedCategory = preCat.trim();
-            if (!TextUtils.isEmpty(preMethod)) selectedMethod = preMethod.trim();
+            if (!TextUtils.isEmpty(descExtra)) preDesc = descExtra.trim();
+            if (!TextUtils.isEmpty(preCat)) selectedCategory = matchOption(getCategoryList(), preCat.trim());
+            if (!TextUtils.isEmpty(preMethod)) {
+                List<String> pool = isExpense ? getPaymentList() : getIncomeDestList();
+                selectedMethod = matchOption(pool, preMethod.trim());
+            }
             if (!TextUtils.isEmpty(pid)) pendingDetectionId = pid.trim();
         }
 
-        setContentView(buildUi());
-        if (!TextUtils.isEmpty(preDesc)) {
-            etNote.setText(preDesc.trim());
-        }
+        etNote.setText(preDesc);
         if (!TextUtils.isEmpty(pendingDetectionId)) {
-            tvSheetTag.setText("Detectado de notificación · Revisa y guarda");
+            tvSheetTag.setText("Autocompletado desde notificación · Revisa y guarda");
+            tvSheetTag.setTextColor(COL_EMERALD);
+            if (pendingBanner != null) pendingBanner.setVisibility(View.GONE);
+        } else {
+            tvSheetTag.setText(state.optString("activeSheet", "Datos") + " · Hoy");
+            tvSheetTag.setTextColor(COL_MUTED);
+            renderPendingSuggestionBanner();
         }
         refreshModeUi();
-        animateIn();
     }
 
     private void initDefaultsFromState() {
@@ -130,6 +152,27 @@ public class QuickCaptureActivity extends Activity {
                     ? (methods.contains("Efectivo") ? "Efectivo" : methods.get(0))
                     : (methods.contains("Nomina") ? "Nomina" : methods.get(0));
         }
+    }
+
+    private String matchOption(List<String> options, String rawTarget) {
+        String normTarget = normalizeKey(rawTarget);
+        for (String opt : options) {
+            if (normalizeKey(opt).equals(normTarget)) return opt;
+        }
+        for (String opt : options) {
+            String normOpt = normalizeKey(opt);
+            if (normOpt.contains(normTarget) || normTarget.contains(normOpt)) return opt;
+        }
+        return rawTarget;
+    }
+
+    private String normalizeKey(String s) {
+        if (s == null) return "";
+        String lower = s.trim().toLowerCase(java.util.Locale.US);
+        return lower
+                .replace("á", "a").replace("é", "e").replace("í", "i")
+                .replace("ó", "o").replace("ú", "u").replace("ñ", "n")
+                .replaceAll("\\s+", " ");
     }
 
     private View buildUi() {
@@ -207,8 +250,25 @@ public class QuickCaptureActivity extends Activity {
         String sheetName = state.optString("activeSheet", "Datos");
         tvSheetTag = makeText(sheetName + " · Hoy", 11.5f, COL_MUTED, false);
         tvSheetTag.setGravity(Gravity.CENTER);
-        tvSheetTag.setPadding(0, 0, 0, dp(12));
+        tvSheetTag.setPadding(0, 0, 0, dp(8));
         sheetCard.addView(tvSheetTag);
+
+        // 3b. Sleek 1-tap suggestion banner when a bank notification is waiting
+        pendingBanner = new LinearLayout(this);
+        pendingBanner.setOrientation(LinearLayout.HORIZONTAL);
+        pendingBanner.setGravity(Gravity.CENTER_VERTICAL);
+        pendingBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable pbBg = new GradientDrawable();
+        pbBg.setColor(Color.parseColor("#112621"));
+        pbBg.setCornerRadius(dp(12));
+        pbBg.setStroke(dp(1), Color.parseColor("#1D594A"));
+        pendingBanner.setBackground(pbBg);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbLp.bottomMargin = dp(10);
+        pendingBanner.setLayoutParams(pbLp);
+        pendingBanner.setVisibility(View.GONE);
+        sheetCard.addView(pendingBanner);
 
         // 4. Category chip selector (for Expense)
         tvCatLabel = makeText("CATEGORÍA", 10, COL_MUTED, true);
@@ -229,7 +289,7 @@ public class QuickCaptureActivity extends Activity {
         tvMethodLabel.setPadding(0, dp(10), 0, dp(6));
         sheetCard.addView(tvMethodLabel);
 
-        HorizontalScrollView methodScroll = new HorizontalScrollView(this);
+        methodScroll = new HorizontalScrollView(this);
         methodScroll.setHorizontalScrollBarEnabled(false);
         methodChipRow = new LinearLayout(this);
         methodChipRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -403,13 +463,67 @@ public class QuickCaptureActivity extends Activity {
         updateAmountDisplay();
     }
 
+    private void renderPendingSuggestionBanner() {
+        if (pendingBanner == null) return;
+        pendingBanner.removeAllViews();
+        org.json.JSONArray pending = FinanceStore.getPendingDetections(this);
+        if (pending.length() == 0) {
+            pendingBanner.setVisibility(View.GONE);
+            return;
+        }
+        final JSONObject latest = pending.optJSONObject(0);
+        if (latest == null) {
+            pendingBanner.setVisibility(View.GONE);
+            return;
+        }
+        final boolean pIsExp = "gasto".equalsIgnoreCase(latest.optString("tipo", "gasto"));
+        final double pAmt = latest.optDouble("monto", 0);
+        final String pDesc = latest.optString("descripcion", "");
+        final String pCat = latest.optString("categoria", "Comida");
+        final String pMethod = latest.optString("metodoPago", "Efectivo");
+        final String pId = latest.optString("id", "");
+
+        String label = "🔔 Notif.: " + (pIsExp ? "−" : "+") + FinanceStore.formatMxn(pAmt) + " · " + pDesc;
+        TextView txt = makeText(label, 11.5f, Color.parseColor("#D1FAE5"), true);
+        txt.setSingleLine(true);
+        txt.setEllipsize(TextUtils.TruncateAt.END);
+        txt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pendingBanner.addView(txt);
+
+        TextView btnUse = makeText("Usar", 11.5f, COL_EMERALD_DARK, true);
+        btnUse.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable uBg = new GradientDrawable();
+        uBg.setColor(COL_EMERALD);
+        uBg.setCornerRadius(dp(999));
+        btnUse.setBackground(uBg);
+        pendingBanner.addView(btnUse);
+
+        pendingBanner.setOnClickListener(v -> {
+            isExpense = pIsExp;
+            amountBuffer = String.format(java.util.Locale.US, "%.2f", pAmt);
+            pendingDetectionId = pId;
+            selectedCategory = matchOption(getCategoryList(), pCat);
+            selectedMethod = matchOption(isExpense ? getPaymentList() : getIncomeDestList(), pMethod);
+            etNote.setText(pDesc);
+            tvSheetTag.setText("Autocompletado desde notificación · Revisa y guarda");
+            tvSheetTag.setTextColor(COL_EMERALD);
+            pendingBanner.setVisibility(View.GONE);
+            refreshModeUi();
+        });
+        pendingBanner.setVisibility(View.VISIBLE);
+    }
+
     private void rebuildChips() {
         catChipRow.removeAllViews();
+        View activeCatView = null;
         if (isExpense) {
-            List<String> cats = getCategoryList();
+            List<String> cats = new ArrayList<>(getCategoryList());
+            if (!TextUtils.isEmpty(selectedCategory) && !containsNormalized(cats, selectedCategory)) {
+                cats.add(0, selectedCategory);
+            }
             for (int i = 0; i < cats.size(); i++) {
                 final String c = cats.get(i);
-                boolean active = c.equalsIgnoreCase(selectedCategory);
+                boolean active = normalizeKey(c).equals(normalizeKey(selectedCategory));
                 TextView chip = makeChip(c, active, true);
                 if (i > 0) setLeftMargin(chip, 6);
                 chip.setOnClickListener(v -> {
@@ -417,14 +531,19 @@ public class QuickCaptureActivity extends Activity {
                     rebuildChips();
                 });
                 catChipRow.addView(chip);
+                if (active) activeCatView = chip;
             }
         }
 
         methodChipRow.removeAllViews();
-        List<String> methods = isExpense ? getPaymentList() : getIncomeDestList();
+        View activeMethodView = null;
+        List<String> methods = new ArrayList<>(isExpense ? getPaymentList() : getIncomeDestList());
+        if (!TextUtils.isEmpty(selectedMethod) && !containsNormalized(methods, selectedMethod)) {
+            methods.add(0, selectedMethod);
+        }
         for (int i = 0; i < methods.size(); i++) {
             final String m = methods.get(i);
-            boolean active = m.equalsIgnoreCase(selectedMethod);
+            boolean active = normalizeKey(m).equals(normalizeKey(selectedMethod));
             TextView chip = makeChip(m, active, isExpense);
             if (i > 0) setLeftMargin(chip, 6);
             chip.setOnClickListener(v -> {
@@ -432,7 +551,26 @@ public class QuickCaptureActivity extends Activity {
                 rebuildChips();
             });
             methodChipRow.addView(chip);
+            if (active) activeMethodView = chip;
         }
+
+        // Smooth-scroll selected chips into view automatically
+        final View targetCat = activeCatView;
+        if (targetCat != null && catScroll != null) {
+            catScroll.post(() -> catScroll.smoothScrollTo(Math.max(0, targetCat.getLeft() - dp(16)), 0));
+        }
+        final View targetMethod = activeMethodView;
+        if (targetMethod != null && methodScroll != null) {
+            methodScroll.post(() -> methodScroll.smoothScrollTo(Math.max(0, targetMethod.getLeft() - dp(16)), 0));
+        }
+    }
+
+    private boolean containsNormalized(List<String> list, String target) {
+        String nt = normalizeKey(target);
+        for (String item : list) {
+            if (normalizeKey(item).equals(nt)) return true;
+        }
+        return false;
     }
 
     private void submitQuickMovement() {

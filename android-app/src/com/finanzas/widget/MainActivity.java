@@ -76,7 +76,10 @@ public class MainActivity extends Activity {
     // Header
     private TextView tvSubtitle;
     private TextView btnSheetPicker;
-    private TextView btnNotifs;
+    private LinearLayout notifBar;
+    private TextView tvNotifBarTitle;
+    private TextView tvNotifBarSub;
+    private TextView tvNotifBarBadge;
 
     // Tab containers
     private LinearLayout panelResumen;
@@ -183,13 +186,8 @@ public class MainActivity extends Activity {
         btnSheetPicker.setOnClickListener(v -> showSheetPickerDialog());
         header.addView(btnSheetPicker);
 
-        btnNotifs = makeIconBtn("🔔");
-        setLeftMargin(btnNotifs, 6);
-        btnNotifs.setOnClickListener(v -> showNotificationsPanelDialog());
-        header.addView(btnNotifs);
-
         TextView btnRefresh = makeIconBtn("↻");
-        setLeftMargin(btnRefresh, 6);
+        setLeftMargin(btnRefresh, 8);
         btnRefresh.setOnClickListener(v -> {
             if (!FinanceStore.isConfigured(this)) showConfigDialog();
             else syncFromSheet(null, true);
@@ -197,11 +195,44 @@ public class MainActivity extends Activity {
         header.addView(btnRefresh);
 
         TextView btnSettings = makeIconBtn("⚙");
-        setLeftMargin(btnSettings, 6);
+        setLeftMargin(btnSettings, 8);
         btnSettings.setOnClickListener(v -> showConfigDialog());
         header.addView(btnSettings);
 
         root.addView(header);
+
+        // 1b. Roomy, thumb-friendly full-width Notificaciones Bancarias bar
+        notifBar = new LinearLayout(this);
+        notifBar.setOrientation(LinearLayout.HORIZONTAL);
+        notifBar.setGravity(Gravity.CENTER_VERTICAL);
+        notifBar.setMinimumHeight(dp(48));
+        notifBar.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams nbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nbLp.leftMargin = dp(16);
+        nbLp.rightMargin = dp(16);
+        nbLp.bottomMargin = dp(8);
+        notifBar.setLayoutParams(nbLp);
+        notifBar.setOnClickListener(v -> showNotificationsPanelDialog());
+
+        TextView bellIcon = makeText("🔔", 18, COL_TEXT, false);
+        bellIcon.setPadding(0, 0, dp(10), 0);
+        notifBar.addView(bellIcon);
+
+        LinearLayout nbTextCol = new LinearLayout(this);
+        nbTextCol.setOrientation(LinearLayout.VERTICAL);
+        nbTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvNotifBarTitle = makeText("Notificaciones bancarias", 13, COL_TEXT, true);
+        tvNotifBarSub = makeText("Toca para revisar o escanear", 11, COL_MUTED, false);
+        nbTextCol.addView(tvNotifBarTitle);
+        nbTextCol.addView(tvNotifBarSub);
+        notifBar.addView(nbTextCol);
+
+        tvNotifBarBadge = makeText("Abrir ›", 12, COL_TEXT, true);
+        tvNotifBarBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        notifBar.addView(tvNotifBarBadge);
+
+        root.addView(notifBar);
 
         // 2. Scrollable Tab Content Area
         ScrollView scroll = new ScrollView(this);
@@ -608,22 +639,40 @@ public class MainActivity extends Activity {
     }
 
     private void updateNotifBadge() {
-        if (btnNotifs == null) return;
+        if (notifBar == null) return;
         int count = FinanceStore.getPendingDetections(this).length();
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(999));
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setCornerRadius(dp(14));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setCornerRadius(dp(999));
+
         if (count > 0) {
-            btnNotifs.setText(String.valueOf(count));
-            btnNotifs.setTextColor(COL_EMERALD_DARK);
-            gd.setColor(COL_EMERALD);
-            gd.setStroke(dp(1), COL_EMERALD);
+            barBg.setColor(Color.parseColor("#112621"));
+            barBg.setStroke(dp(1), Color.parseColor("#1D594A"));
+            tvNotifBarTitle.setText(count + (count == 1 ? " movimiento detectado" : " movimientos detectados"));
+            tvNotifBarTitle.setTextColor(Color.parseColor("#D1FAE5"));
+            tvNotifBarSub.setText("Toca para revisar y autocompletar");
+            tvNotifBarSub.setTextColor(Color.parseColor("#6EE7B7"));
+
+            pillBg.setColor(COL_EMERALD);
+            tvNotifBarBadge.setText("Revisar (" + count + ")");
+            tvNotifBarBadge.setTextColor(COL_EMERALD_DARK);
         } else {
-            btnNotifs.setText("🔔");
-            btnNotifs.setTextColor(COL_TEXT);
-            gd.setColor(COL_SURFACE);
-            gd.setStroke(dp(1), COL_BORDER);
+            barBg.setColor(COL_CARD);
+            barBg.setStroke(dp(1), COL_BORDER);
+            tvNotifBarTitle.setText("Notificaciones bancarias");
+            tvNotifBarTitle.setTextColor(COL_TEXT);
+            boolean active = BankNotificationListener.isPermissionEnabled(this);
+            tvNotifBarSub.setText(active ? "Detector activo · Toca para escanear" : "Activa el permiso para detectar gastos");
+            tvNotifBarSub.setTextColor(COL_MUTED);
+
+            pillBg.setColor(COL_SURFACE);
+            pillBg.setStroke(dp(1), COL_BORDER);
+            tvNotifBarBadge.setText("Escanear ›");
+            tvNotifBarBadge.setTextColor(COL_TEXT);
         }
-        btnNotifs.setBackground(gd);
+        notifBar.setBackground(barBg);
+        tvNotifBarBadge.setBackground(pillBg);
     }
 
     private void showNotificationsPanelDialog() {
@@ -1484,9 +1533,9 @@ public class MainActivity extends Activity {
     }
 
     private TextView makeIconBtn(String sym) {
-        TextView tv = makeText(sym, 14, COL_TEXT, true);
+        TextView tv = makeText(sym, 15, COL_TEXT, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(COL_SURFACE);
         gd.setCornerRadius(dp(999));
