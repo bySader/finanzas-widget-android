@@ -26,6 +26,60 @@ public class FinanceStore {
     private static final String KEY_API_TOKEN = "api_token";
     private static final String KEY_SELECTED_SHEET = "selected_sheet";
     private static final String KEY_CACHED_JSON = "cached_json";
+    private static final String KEY_PENDING_DETECTIONS = "pending_detections_json";
+
+    public static synchronized JSONArray getPendingDetections(Context ctx) {
+        String raw = prefs(ctx).getString(KEY_PENDING_DETECTIONS, "[]");
+        try {
+            return new JSONArray(raw);
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    public static synchronized boolean addPendingDetection(Context ctx, JSONObject item) {
+        if (item == null) return false;
+        String dedup = item.optString("dedupKey", "");
+        long now = System.currentTimeMillis();
+        JSONArray existing = getPendingDetections(ctx);
+
+        // Deduplicate identical notification within 5 minutes
+        for (int i = 0; i < existing.length(); i++) {
+            JSONObject e = existing.optJSONObject(i);
+            if (e == null) continue;
+            if (!dedup.isEmpty() && dedup.equals(e.optString("dedupKey", ""))) {
+                long prevAt = e.optLong("detectedAt", 0);
+                if (Math.abs(now - prevAt) < 300000L) {
+                    return false;
+                }
+            }
+        }
+
+        JSONArray next = new JSONArray();
+        next.put(item);
+        for (int i = 0; i < existing.length() && i < 24; i++) {
+            next.put(existing.opt(i));
+        }
+        prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, next.toString()).apply();
+        return true;
+    }
+
+    public static synchronized void removePendingDetection(Context ctx, String id) {
+        if (id == null || id.isEmpty()) return;
+        JSONArray existing = getPendingDetections(ctx);
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < existing.length(); i++) {
+            JSONObject e = existing.optJSONObject(i);
+            if (e != null && !id.equals(e.optString("id", ""))) {
+                next.put(e);
+            }
+        }
+        prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, next.toString()).apply();
+    }
+
+    public static synchronized void clearPendingDetections(Context ctx) {
+        prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, "[]").apply();
+    }
 
     public static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

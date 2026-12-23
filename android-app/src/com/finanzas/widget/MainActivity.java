@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
     // Header
     private TextView tvSubtitle;
     private TextView btnSheetPicker;
+    private TextView btnNotifs;
 
     // Tab containers
     private LinearLayout panelResumen;
@@ -182,8 +183,13 @@ public class MainActivity extends Activity {
         btnSheetPicker.setOnClickListener(v -> showSheetPickerDialog());
         header.addView(btnSheetPicker);
 
+        btnNotifs = makeIconBtn("🔔");
+        setLeftMargin(btnNotifs, 6);
+        btnNotifs.setOnClickListener(v -> showNotificationsPanelDialog());
+        header.addView(btnNotifs);
+
         TextView btnRefresh = makeIconBtn("↻");
-        setLeftMargin(btnRefresh, 8);
+        setLeftMargin(btnRefresh, 6);
         btnRefresh.setOnClickListener(v -> {
             if (!FinanceStore.isConfigured(this)) showConfigDialog();
             else syncFromSheet(null, true);
@@ -596,6 +602,167 @@ public class MainActivity extends Activity {
 
         // 6. Movements Tab
         renderMovementsOnly();
+
+        // 7. Pending Bank Notification badge
+        updateNotifBadge();
+    }
+
+    private void updateNotifBadge() {
+        if (btnNotifs == null) return;
+        int count = FinanceStore.getPendingDetections(this).length();
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(999));
+        if (count > 0) {
+            btnNotifs.setText(String.valueOf(count));
+            btnNotifs.setTextColor(COL_EMERALD_DARK);
+            gd.setColor(COL_EMERALD);
+            gd.setStroke(dp(1), COL_EMERALD);
+        } else {
+            btnNotifs.setText("🔔");
+            btnNotifs.setTextColor(COL_TEXT);
+            gd.setColor(COL_SURFACE);
+            gd.setStroke(dp(1), COL_BORDER);
+        }
+        btnNotifs.setBackground(gd);
+    }
+
+    private void showNotificationsPanelDialog() {
+        final boolean enabled = BankNotificationListener.isPermissionEnabled(this);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(10));
+        sv.addView(box);
+
+        TextView statusTv = new TextView(this);
+        statusTv.setText(enabled
+                ? "Acceso a notificaciones: ACTIVO ✓\nDetecta compras y abonos de tus bancos para confirmar con 1 toque."
+                : "Acceso a notificaciones: DESACTIVADO\nActívalo para detectar compras y abonos automáticamente.");
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        box.addView(statusTv);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        setTopMargin(btnRow, 10);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        TextView btnPerm = makePill(enabled ? "Ajustes" : "Activar permiso", COL_SURFACE, COL_TEXT);
+        btnPerm.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            } catch (Exception e) {
+                Toast.makeText(this, "Abre Ajustes → Acceso a notificaciones → Mis Finanzas", Toast.LENGTH_LONG).show();
+            }
+        });
+        btnRow.addView(btnPerm);
+
+        TextView btnScan = makePill("Escanear actuales", COL_EMERALD, COL_EMERALD_DARK);
+        setLeftMargin(btnScan, 8);
+        btnScan.setOnClickListener(v -> {
+            if (!BankNotificationListener.isPermissionEnabled(this)) {
+                Toast.makeText(this, "Primero activa el permiso de notificaciones", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int added = BankNotificationListener.scanActiveNotifications(this);
+            if (added < 0) {
+                Toast.makeText(this, "Servicio iniciando… espera 3 segundos e intenta de nuevo", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, added > 0
+                        ? (added + " movimiento(s) detectado(s) ✓")
+                        : "No se encontraron nuevas notificaciones bancarias", Toast.LENGTH_SHORT).show();
+                updateNotifBadge();
+                if (holder[0] != null) holder[0].dismiss();
+                showNotificationsPanelDialog();
+            }
+        });
+        btnRow.addView(btnScan);
+        box.addView(btnRow);
+
+        JSONArray pending = FinanceStore.getPendingDetections(this);
+        TextView pHead = new TextView(this);
+        pHead.setText("\nPendientes por confirmar (" + pending.length() + "):");
+        pHead.setTypeface(Typeface.DEFAULT_BOLD);
+        pHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        box.addView(pHead);
+
+        if (pending.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No hay movimientos pendientes. Cuando llegue una alerta bancaria (o al tocar 'Escanear actuales') aparecerá aquí.");
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            empty.setPadding(0, dp(6), 0, dp(4));
+            box.addView(empty);
+        } else {
+            for (int i = 0; i < pending.length(); i++) {
+                final JSONObject item = pending.optJSONObject(i);
+                if (item == null) continue;
+                final boolean isExp = "gasto".equalsIgnoreCase(item.optString("tipo", "gasto"));
+                final String pid = item.optString("id", "");
+
+                LinearLayout row = makeCard(COL_CARD, COL_BORDER);
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                setTopMargin(row, 8);
+
+                String titleTxt = (isExp ? "− " : "+ ")
+                        + FinanceStore.formatMxn(item.optDouble("monto", 0))
+                        + "  ·  " + item.optString("descripcion", "");
+                row.addView(makeText(titleTxt, 13, isExp ? COL_ROSE : COL_EMERALD, true));
+                row.addView(makeText(item.optString("categoria", "") + " · " + item.optString("metodoPago", "")
+                        + " · " + item.optString("appLabel", ""), 11, COL_MUTED, false));
+
+                String rawLine = (item.optString("rawTitle", "") + " — " + item.optString("rawText", "")).trim();
+                if (!rawLine.isEmpty()) {
+                    TextView rt = makeText(rawLine, 10.5f, Color.parseColor("#64748B"), false);
+                    rt.setPadding(0, dp(3), 0, 0);
+                    row.addView(rt);
+                }
+
+                LinearLayout actions = new LinearLayout(this);
+                actions.setOrientation(LinearLayout.HORIZONTAL);
+                setTopMargin(actions, 8);
+
+                TextView btnReg = makePill("Registrar", COL_EMERALD, COL_EMERALD_DARK);
+                btnReg.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    Intent qi = new Intent(this, QuickCaptureActivity.class);
+                    qi.putExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION, isExp ? "gasto" : "ingreso");
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_AMOUNT, String.format(java.util.Locale.US, "%.2f", item.optDouble("monto", 0)));
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_DESC, item.optString("descripcion", ""));
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_CAT, item.optString("categoria", "Comida"));
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_METHOD, item.optString("metodoPago", "Efectivo"));
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PENDING_ID, pid);
+                    startActivityForResult(qi, REQ_QUICK_CAPTURE);
+                    overridePendingTransition(0, 0);
+                });
+                actions.addView(btnReg);
+
+                TextView btnSkip = makePill("Descartar", COL_SURFACE, COL_MUTED);
+                setLeftMargin(btnSkip, 8);
+                btnSkip.setOnClickListener(v -> {
+                    FinanceStore.removePendingDetection(this, pid);
+                    updateNotifBadge();
+                    if (holder[0] != null) holder[0].dismiss();
+                    showNotificationsPanelDialog();
+                });
+                actions.addView(btnSkip);
+
+                row.addView(actions);
+                box.addView(row);
+            }
+        }
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Notificaciones bancarias")
+                .setView(sv)
+                .setNegativeButton("Cerrar", null);
+        if (pending.length() > 0) {
+            b.setNeutralButton("Limpiar todo", (d, w) -> {
+                FinanceStore.clearPendingDetections(this);
+                updateNotifBadge();
+            });
+        }
+        holder[0] = b.show();
     }
 
     private void renderInversionesCard() {

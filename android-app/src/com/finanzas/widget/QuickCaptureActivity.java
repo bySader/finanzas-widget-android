@@ -54,11 +54,18 @@ public class QuickCaptureActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    public static final String EXTRA_PREFILL_AMOUNT = "prefill_amount";
+    public static final String EXTRA_PREFILL_DESC = "prefill_desc";
+    public static final String EXTRA_PREFILL_CAT = "prefill_cat";
+    public static final String EXTRA_PREFILL_METHOD = "prefill_method";
+    public static final String EXTRA_PENDING_ID = "pending_detection_id";
+
     private JSONObject state;
     private boolean isExpense = true;
     private String amountBuffer = "";
     private String selectedCategory = "Comida";
     private String selectedMethod = "Efectivo";
+    private String pendingDetectionId = "";
     private boolean isSaving = false;
 
     private FrameLayout backdrop;
@@ -81,11 +88,33 @@ public class QuickCaptureActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         state = FinanceStore.getCachedOrDemoJson(this);
 
-        String mode = getIntent() != null ? getIntent().getStringExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION) : "gasto";
+        android.content.Intent intent = getIntent();
+        String mode = intent != null ? intent.getStringExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION) : "gasto";
         isExpense = !"ingreso".equals(mode);
 
         initDefaultsFromState();
+
+        String preAmount = null;
+        String preDesc = null;
+        if (intent != null) {
+            preAmount = intent.getStringExtra(EXTRA_PREFILL_AMOUNT);
+            preDesc = intent.getStringExtra(EXTRA_PREFILL_DESC);
+            String preCat = intent.getStringExtra(EXTRA_PREFILL_CAT);
+            String preMethod = intent.getStringExtra(EXTRA_PREFILL_METHOD);
+            String pid = intent.getStringExtra(EXTRA_PENDING_ID);
+            if (!TextUtils.isEmpty(preAmount)) amountBuffer = preAmount.trim();
+            if (!TextUtils.isEmpty(preCat)) selectedCategory = preCat.trim();
+            if (!TextUtils.isEmpty(preMethod)) selectedMethod = preMethod.trim();
+            if (!TextUtils.isEmpty(pid)) pendingDetectionId = pid.trim();
+        }
+
         setContentView(buildUi());
+        if (!TextUtils.isEmpty(preDesc)) {
+            etNote.setText(preDesc.trim());
+        }
+        if (!TextUtils.isEmpty(pendingDetectionId)) {
+            tvSheetTag.setText("Detectado de notificación · Revisa y guarda");
+        }
         refreshModeUi();
         animateIn();
     }
@@ -451,6 +480,9 @@ public class QuickCaptureActivity extends Activity {
                 mainHandler.post(() -> {
                     isSaving = false;
                     if (res.optBoolean("ok", false)) {
+                        if (!TextUtils.isEmpty(pendingDetectionId)) {
+                            FinanceStore.removePendingDetection(getApplicationContext(), pendingDetectionId);
+                        }
                         String label = (isExpense ? "Gasto " : "Ingreso ")
                                 + FinanceStore.formatMxn(finalMonto) + " guardado ✓";
                         Toast.makeText(QuickCaptureActivity.this, label, Toast.LENGTH_SHORT).show();
