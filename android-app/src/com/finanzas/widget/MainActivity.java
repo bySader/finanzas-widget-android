@@ -142,6 +142,21 @@ public class MainActivity extends Activity {
         if (FinanceStore.isConfigured(this)) {
             syncFromSheet(null, false);
         }
+        handleOpenNotifsIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenNotifsIntent(intent);
+    }
+
+    private void handleOpenNotifsIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS, false)) {
+            intent.removeExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS);
+            mainHandler.postDelayed(this::showNotificationsPanelDialog, 140);
+        }
     }
 
     @Override

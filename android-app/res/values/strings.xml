@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Mis Finanzas</string>
-    <string name="widget_name">Mis Finanzas · Resumen</string>
-    <string name="widget_description">Liquidez actual, presupuesto mensual con alertas y botones rápidos hacia tu Google Sheet.</string>
+    <string name="widget_name">Mis Finanzas · Full</string>
+    <string name="widget_description">Saldo disponible, barra de presupuesto, alertas de movimientos sin revisar y botones rápidos.</string>
+    <string name="quick_widget_name">Mis Finanzas · Rápido (Privado)</string>
+    <string name="quick_widget_description">Sin montos por privacidad: solo 3 botones clave (- Gasto, + Ingreso y Notificaciones).</string>
 </resources>

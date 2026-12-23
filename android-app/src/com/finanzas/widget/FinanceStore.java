@@ -61,6 +61,7 @@ public class FinanceStore {
             next.put(existing.opt(i));
         }
         prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, next.toString()).apply();
+        FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
         return true;
     }
 
@@ -75,10 +76,12 @@ public class FinanceStore {
             }
         }
         prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, next.toString()).apply();
+        FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
     }
 
     public static synchronized void clearPendingDetections(Context ctx) {
         prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, "[]").apply();
+        FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
     }
 
     public static SharedPreferences prefs(Context ctx) {

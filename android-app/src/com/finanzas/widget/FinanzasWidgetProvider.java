@@ -19,12 +19,14 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_REFRESH_WIDGET = "com.finanzas.widget.ACTION_REFRESH_WIDGET";
     public static final String EXTRA_QUICK_ACTION = "quick_action";
+    public static final String EXTRA_OPEN_NOTIFS = "open_notifications_panel";
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         renderWidgetsFromCache(context, appWidgetManager, appWidgetIds);
+        QuickActionsWidgetProvider.updateAllQuickWidgets(context);
         if (FinanceStore.isConfigured(context)) {
             final PendingResult pendingResult = goAsync();
             final Context appCtx = context.getApplicationContext();
@@ -65,6 +67,7 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
         if (ids != null && ids.length > 0) {
             renderWidgetsFromCache(context, mgr, ids);
         }
+        QuickActionsWidgetProvider.updateAllQuickWidgets(context);
     }
 
     private static void showSyncingIndicator(Context context) {
@@ -94,12 +97,25 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.tv_widget_sheet, "●  " + activeSheet);
         views.setTextViewText(R.id.tv_widget_updated, FinanceStore.isConfigured(context) ? shortenTimestamp(updatedAt) : "Demo");
 
+        // Pending bank notification count indicator
+        int pendingCount = FinanceStore.getPendingDetections(context).length();
+        if (pendingCount > 0) {
+            views.setViewVisibility(R.id.tv_widget_pending_badge, View.VISIBLE);
+            views.setTextViewText(R.id.tv_widget_pending_badge, "🔔 " + pendingCount);
+            views.setViewVisibility(R.id.widget_pending_strip, View.VISIBLE);
+            views.setTextViewText(R.id.tv_widget_pending_text,
+                    "🔔 " + pendingCount + (pendingCount == 1 ? " registro por revisar" : " registros por revisar"));
+        } else {
+            views.setViewVisibility(R.id.tv_widget_pending_badge, View.GONE);
+            views.setViewVisibility(R.id.widget_pending_strip, View.GONE);
+        }
+
         // Hero available balance (Liquidez total)
         JSONObject liq = data.optJSONObject("liquidez");
         double liqTotal = liq != null ? liq.optDouble("total", 0) : 0;
         views.setTextViewText(R.id.tv_widget_liquidez_total, FinanceStore.formatMxn(liqTotal));
 
-        // Subtle single-line summary: Nom. $X · Efec. $Y · Libre $Z
+        // Subtle single-line summary
         StringBuilder sub = new StringBuilder();
         if (liq != null) {
             JSONArray cuentas = liq.optJSONArray("cuentas");
@@ -127,7 +143,6 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.tv_widget_liquidez_sub,
                 sub.length() > 0 ? sub.toString() : "Toca para abrir tus finanzas");
 
-        // Subtle slim budget hairline
         boolean isDanger = presRestante < 0 || pct >= 85;
         if (isDanger) {
             views.setViewVisibility(R.id.pb_widget_ok, View.GONE);
@@ -139,33 +154,36 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
             views.setProgressBar(R.id.pb_widget_ok, 100, pct, false);
         }
 
-        // PendingIntents (API 23+ safe)
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (android.os.Build.VERSION.SDK_INT >= 23) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
 
-        // Tapping widget body opens full app (MainActivity) with charts & details
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         views.setOnClickPendingIntent(R.id.widget_root,
                 PendingIntent.getActivity(context, 100, openAppIntent, flags));
 
-        // Tapping "- Gasto" opens sleek translucent QuickCaptureActivity directly over Home Screen!
+        // Tapping badge or review strip opens Notifications panel directly
+        Intent openNotifsIntent = new Intent(context, MainActivity.class);
+        openNotifsIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        openNotifsIntent.putExtra(EXTRA_OPEN_NOTIFS, true);
+        PendingIntent notifPi = PendingIntent.getActivity(context, 104, openNotifsIntent, flags);
+        views.setOnClickPendingIntent(R.id.tv_widget_pending_badge, notifPi);
+        views.setOnClickPendingIntent(R.id.widget_pending_strip, notifPi);
+
         Intent addExpenseIntent = new Intent(context, QuickCaptureActivity.class);
         addExpenseIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         addExpenseIntent.putExtra(EXTRA_QUICK_ACTION, "gasto");
         views.setOnClickPendingIntent(R.id.btn_widget_add_expense,
                 PendingIntent.getActivity(context, 201, addExpenseIntent, flags));
 
-        // Tapping "+ Ingreso" opens sleek translucent QuickCaptureActivity directly over Home Screen!
         Intent addIncomeIntent = new Intent(context, QuickCaptureActivity.class);
         addIncomeIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         addIncomeIntent.putExtra(EXTRA_QUICK_ACTION, "ingreso");
         views.setOnClickPendingIntent(R.id.btn_widget_add_income,
                 PendingIntent.getActivity(context, 202, addIncomeIntent, flags));
 
-        // Refresh button
         Intent refreshIntent = new Intent(context, FinanzasWidgetProvider.class);
         refreshIntent.setAction(ACTION_REFRESH_WIDGET);
         views.setOnClickPendingIntent(R.id.btn_widget_refresh,
