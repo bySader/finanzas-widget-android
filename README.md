@@ -4,7 +4,7 @@ Aplicación ligera y **Widget nativo (`4×2` redimensionable)** para pantalla de
 
 ## Descarga directa para Android
 
-👉 **[Descargar `MisFinanzasWidget.apk` (v1.0.7) desde Releases](https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v1.0.7.apk)**
+👉 **[Descargar `MisFinanzasWidget.apk` (v1.0.8) desde Releases](https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v1.0.8.apk)**
 
 Compatible con **Android 6.0 hasta Android 16** (Samsung Galaxy One UI, Xiaomi HyperOS/MIUI, Motorola, Pixel, etc.), firmado con esquemas **v1 + v2 + v3**.
 

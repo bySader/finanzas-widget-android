@@ -80,6 +80,8 @@ public class MainActivity extends Activity {
     private TextView tvNotifBarTitle;
     private TextView tvNotifBarSub;
     private TextView tvNotifBarBadge;
+    private TextView tvPullIndicator;
+    private boolean isSyncing = false;
 
     // Tab containers
     private LinearLayout panelResumen;
@@ -201,14 +203,6 @@ public class MainActivity extends Activity {
         btnSheetPicker.setOnClickListener(v -> showSheetPickerDialog());
         header.addView(btnSheetPicker);
 
-        TextView btnRefresh = makeIconBtn("↻");
-        setLeftMargin(btnRefresh, 8);
-        btnRefresh.setOnClickListener(v -> {
-            if (!FinanceStore.isConfigured(this)) showConfigDialog();
-            else syncFromSheet(null, true);
-        });
-        header.addView(btnRefresh);
-
         TextView btnSettings = makeIconBtn("⚙");
         setLeftMargin(btnSettings, 8);
         btnSettings.setOnClickListener(v -> showConfigDialog());
@@ -249,8 +243,16 @@ public class MainActivity extends Activity {
 
         root.addView(notifBar);
 
+        // 1c. Minimalist Pull-to-Refresh Indicator (expands only while pulling down)
+        tvPullIndicator = makeText("↓ Desliza para actualizar", 11.5f, COL_MUTED, true);
+        tvPullIndicator.setGravity(Gravity.CENTER);
+        tvPullIndicator.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+        tvPullIndicator.setVisibility(View.GONE);
+        root.addView(tvPullIndicator);
+
         // 2. Scrollable Tab Content Area
-        ScrollView scroll = new ScrollView(this);
+        final ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -270,6 +272,7 @@ public class MainActivity extends Activity {
         contentHost.addView(panelMovs);
 
         scroll.addView(contentHost);
+        attachPullToRefresh(scroll);
         root.addView(scroll);
 
         // 3. Minimalist Bottom Navigation Bar
@@ -1334,7 +1337,77 @@ public class MainActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
+    private void attachPullToRefresh(final ScrollView scroll) {
+        final float[] startY = new float[]{0f};
+        final boolean[] tracking = new boolean[]{false};
+        final int triggerPx = dp(52);
+        final int maxPx = dp(72);
+
+        scroll.setOnTouchListener((v, event) -> {
+            if (isSyncing) return false;
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                tracking[0] = (scroll.getScrollY() == 0);
+                startY[0] = event.getRawY();
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                if (!tracking[0]) {
+                    if (scroll.getScrollY() == 0) {
+                        tracking[0] = true;
+                        startY[0] = event.getRawY();
+                    }
+                    return false;
+                }
+                float dy = event.getRawY() - startY[0];
+                if (dy > 8f && scroll.getScrollY() == 0) {
+                    int h = Math.min(maxPx, Math.round(dy * 0.45f));
+                    setPullIndicatorHeight(h, h >= triggerPx
+                            ? "↑ Suelta para actualizar"
+                            : "↓ Desliza para actualizar",
+                            h >= triggerPx ? COL_EMERALD : COL_MUTED);
+                    return true;
+                } else if (dy < 0) {
+                    tracking[0] = false;
+                    hidePullIndicator();
+                }
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                if (tracking[0]) {
+                    float dy = event.getRawY() - startY[0];
+                    int h = Math.round(dy * 0.45f);
+                    tracking[0] = false;
+                    if (h >= triggerPx && action == android.view.MotionEvent.ACTION_UP) {
+                        if (!FinanceStore.isConfigured(MainActivity.this)) {
+                            hidePullIndicator();
+                            showConfigDialog();
+                        } else {
+                            setPullIndicatorHeight(dp(40), "Actualizando...", COL_EMERALD);
+                            syncFromSheet(null, true);
+                        }
+                        return true;
+                    }
+                    hidePullIndicator();
+                }
+            }
+            return false;
+        });
+    }
+
+    private void setPullIndicatorHeight(int px, String label, int color) {
+        if (tvPullIndicator == null) return;
+        ViewGroup.LayoutParams lp = tvPullIndicator.getLayoutParams();
+        lp.height = px;
+        tvPullIndicator.setLayoutParams(lp);
+        tvPullIndicator.setText(label);
+        tvPullIndicator.setTextColor(color);
+        tvPullIndicator.setVisibility(px > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void hidePullIndicator() {
+        setPullIndicatorHeight(0, "", COL_MUTED);
+    }
+
     private void syncFromSheet(final String sheetOverride, final boolean showToast) {
+        isSyncing = true;
         tvSubtitle.setText("Sincronizando...");
         final android.content.Context appCtx = getApplicationContext();
         executor.execute(() -> {
@@ -1342,6 +1415,8 @@ public class MainActivity extends Activity {
                 final JSONObject res = FinanceStore.fetchSummary(appCtx, sheetOverride);
                 FinanzasWidgetProvider.updateAllWidgetsFromCache(appCtx);
                 mainHandler.post(() -> {
+                    isSyncing = false;
+                    hidePullIndicator();
                     if (res.optBoolean("ok", false)) {
                         currentState = res;
                         renderState();
@@ -1355,11 +1430,23 @@ public class MainActivity extends Activity {
                 });
             } catch (final Exception e) {
                 mainHandler.post(() -> {
+                    isSyncing = false;
+                    hidePullIndicator();
                     tvSubtitle.setText("Sin conexión");
                     Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    private String getAppVersionLabel() {
+        try {
+            android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return "v" + pInfo.versionName + " (build " + pInfo.versionCode + ")";
+        } catch (Exception e) {
+            return "desconocida";
+        }
     }
 
     private void showConfigDialog() {
@@ -1383,6 +1470,13 @@ public class MainActivity extends Activity {
         etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etToken.setText(FinanceStore.getApiToken(this));
         box.addView(etToken);
+
+        TextView tvVersion = new TextView(this);
+        tvVersion.setText("Versión instalada: " + getAppVersionLabel());
+        tvVersion.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvVersion.setTextColor(Color.parseColor("#64748B"));
+        tvVersion.setPadding(0, dp(12), 0, 0);
+        box.addView(tvVersion);
 
         new AlertDialog.Builder(this)
                 .setTitle("Conectar Google Sheet")

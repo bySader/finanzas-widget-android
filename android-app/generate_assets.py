@@ -206,6 +206,65 @@ def render_widget_preview(width: int = 320, height: int = 180) -> Image.Image:
     return img.resize((width, height), Image.Resampling.LANCZOS)
 
 
+def render_quick_widget_preview(width: int = 320, height: int = 78) -> Image.Image:
+    s = 3
+    w, h = width * s, height * s
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    # Outer minimalist dark obsidian pill card (#0B0F14, border #1F2937)
+    draw.rounded_rectangle(
+        [2 * s, 2 * s, w - 3 * s, h - 3 * s],
+        radius=20 * s,
+        fill=(11, 15, 20, 255),
+        outline=(31, 41, 55, 255),
+        width=1 * s,
+    )
+
+    f_btn = load_font(12 * s, bold=True)
+    pad = 12 * s
+    gap = 8 * s
+    inner_w = w - 2 * pad - 2 * gap
+    w1 = int(inner_w * 0.35)
+    w2 = int(inner_w * 0.35)
+    w3 = inner_w - w1 - w2
+
+    y0, y1 = 15 * s, h - 15 * s
+
+    # Button 1: - Gasto
+    x0 = pad
+    draw.rounded_rectangle(
+        [x0, y0, x0 + w1, y1],
+        radius=12 * s,
+        fill=(21, 28, 38, 255),
+        outline=(39, 50, 68, 255),
+        width=1 * s,
+    )
+    draw.text((x0 + w1 // 2, (y0 + y1) // 2), "− Gasto", font=f_btn, fill=(251, 113, 133, 255), anchor="mm")
+
+    # Button 2: + Ingreso
+    x1 = x0 + w1 + gap
+    draw.rounded_rectangle(
+        [x1, y0, x1 + w2, y1],
+        radius=12 * s,
+        fill=COL_EMERALD,
+    )
+    draw.text((x1 + w2 // 2, (y0 + y1) // 2), "+ Ingreso", font=f_btn, fill=(4, 36, 25, 255), anchor="mm")
+
+    # Button 3: Alertas / Notificaciones
+    x2 = x1 + w2 + gap
+    draw.rounded_rectangle(
+        [x2, y0, x2 + w3, y1],
+        radius=12 * s,
+        fill=(17, 38, 33, 255),
+        outline=(29, 89, 74, 255),
+        width=1 * s,
+    )
+    draw.text((x2 + w3 // 2, (y0 + y1) // 2), "Alertas", font=f_btn, fill=(209, 250, 229, 255), anchor="mm")
+
+    return img.resize((width, height), Image.Resampling.LANCZOS)
+
+
 def main() -> None:
     for folder, px in MIPMAP_SIZES.items():
         out_dir = os.path.join(RES_DIR, folder)
@@ -222,7 +281,10 @@ def main() -> None:
     render_widget_preview(320, 180).save(
         os.path.join(nodpi_dir, "widget_preview.png"), format="PNG", optimize=True
     )
-    print("Generated mipmap PNG icons (48..192px) and drawable-nodpi/widget_preview.png (320x180).")
+    render_quick_widget_preview(320, 78).save(
+        os.path.join(nodpi_dir, "quick_widget_preview.png"), format="PNG", optimize=True
+    )
+    print("Generated mipmap PNG icons, widget_preview.png (320x180), and quick_widget_preview.png (320x78).")
 
 
 if __name__ == "__main__":
