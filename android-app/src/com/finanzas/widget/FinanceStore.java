@@ -27,6 +27,56 @@ public class FinanceStore {
     private static final String KEY_SELECTED_SHEET = "selected_sheet";
     private static final String KEY_CACHED_JSON = "cached_json";
     private static final String KEY_PENDING_DETECTIONS = "pending_detections_json";
+    private static final String KEY_THEME_MODE = "theme_mode";
+    private static final String KEY_HIDE_BALANCE = "hide_balance";
+    private static final String KEY_SAVINGS_GOALS = "savings_goals_json";
+
+    public static String getThemeMode(Context ctx) {
+        String mode = prefs(ctx).getString(KEY_THEME_MODE, "dark");
+        if ("light".equals(mode) || "system".equals(mode) || "dark".equals(mode)) {
+            return mode;
+        }
+        return "dark";
+    }
+
+    public static void setThemeMode(Context ctx, String mode) {
+        String safe = ("light".equals(mode) || "system".equals(mode)) ? mode : "dark";
+        prefs(ctx).edit().putString(KEY_THEME_MODE, safe).apply();
+    }
+
+    public static boolean isBalanceHidden(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_HIDE_BALANCE, false);
+    }
+
+    public static void setBalanceHidden(Context ctx, boolean hidden) {
+        prefs(ctx).edit().putBoolean(KEY_HIDE_BALANCE, hidden).apply();
+    }
+
+    public static JSONArray getSavingsGoals(Context ctx) {
+        String raw = prefs(ctx).getString(KEY_SAVINGS_GOALS, null);
+        if (raw != null && !raw.isEmpty()) {
+            try {
+                return new JSONArray(raw);
+            } catch (JSONException ignored) {
+            }
+        }
+        JSONArray defaults = new JSONArray();
+        try {
+            defaults.put(new JSONObject()
+                    .put("id", "goal-emergencia")
+                    .put("nombre", "Fondo de emergencia")
+                    .put("actual", 0)
+                    .put("meta", 50000)
+                    .put("nota", "Respaldo de liquidez"));
+        } catch (JSONException ignored) {
+        }
+        return defaults;
+    }
+
+    public static void saveSavingsGoals(Context ctx, JSONArray goals) {
+        if (goals == null) goals = new JSONArray();
+        prefs(ctx).edit().putString(KEY_SAVINGS_GOALS, goals.toString()).apply();
+    }
 
     public static synchronized JSONArray getPendingDetections(Context ctx) {
         String raw = prefs(ctx).getString(KEY_PENDING_DETECTIONS, "[]");

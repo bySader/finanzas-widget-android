@@ -28,6 +28,7 @@ echo "[2/6] Enlazando recursos y AndroidManifest.xml (minSdk=23, targetSdk=34)..
   --target-sdk-version 34 \
   --java "$BUILD_DIR/gen" \
   --auto-add-overlay \
+  -A "$APP_DIR/assets" \
   "$BUILD_DIR/res.zip"
 
 echo "[3/6] Compilando código fuente Java (bytecode Java 8 compatible con API 23+)..."

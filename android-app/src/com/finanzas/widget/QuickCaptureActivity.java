@@ -2,7 +2,6 @@ package com.finanzas.widget;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -21,6 +20,7 @@ import android.view.animation.TranslateAnimation;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -35,21 +35,12 @@ import java.util.concurrent.Executors;
 
 /**
  * Floating translucent bottom sheet triggered directly from the Home Screen Widget
- * ("- Gasto" / "+ Ingreso") or the app's "+" FAB. Uses a built-in minimalist fintech
- * numeric keypad and one-tap chip selectors for ultra-fast entry without leaving context.
+ * ("- Gasto" / "+ Ingreso") or the app's quick actions / FAB.
+ * Styled with the "Norte" design system (Light & Dark modes + IBM Plex + tabular nums).
  */
 public class QuickCaptureActivity extends Activity {
 
-    private static final int COL_SHEET = Color.parseColor("#0F151E");
-    private static final int COL_SURFACE = Color.parseColor("#17202C");
-    private static final int COL_BORDER = Color.parseColor("#263244");
-    private static final int COL_TEXT = Color.parseColor("#F8FAFC");
-    private static final int COL_MUTED = Color.parseColor("#8B98A9");
-    private static final int COL_EMERALD = Color.parseColor("#10B981");
-    private static final int COL_EMERALD_DARK = Color.parseColor("#042419");
-    private static final int COL_ROSE = Color.parseColor("#FB7185");
-    private static final int COL_ROSE_BG = Color.parseColor("#2B161E");
-    private static final int COL_ROSE_BORDER = Color.parseColor("#5D2434");
+    private NorteTheme theme;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -88,6 +79,7 @@ public class QuickCaptureActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        theme = NorteTheme.of(this);
         state = FinanceStore.getCachedOrDemoJson(this);
 
         setContentView(buildUi());
@@ -99,7 +91,9 @@ public class QuickCaptureActivity extends Activity {
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        theme = NorteTheme.of(this);
         state = FinanceStore.getCachedOrDemoJson(this);
+        setContentView(buildUi());
         applyIntentPrefill(intent);
     }
 
@@ -131,11 +125,11 @@ public class QuickCaptureActivity extends Activity {
         etNote.setText(preDesc);
         if (!TextUtils.isEmpty(pendingDetectionId)) {
             tvSheetTag.setText("Autocompletado desde notificación · Revisa y guarda");
-            tvSheetTag.setTextColor(COL_EMERALD);
+            tvSheetTag.setTextColor(theme.positive);
             if (pendingBanner != null) pendingBanner.setVisibility(View.GONE);
         } else {
             tvSheetTag.setText(state.optString("activeSheet", "Datos") + " · Hoy");
-            tvSheetTag.setTextColor(COL_MUTED);
+            tvSheetTag.setTextColor(theme.muted);
             renderPendingSuggestionBanner();
         }
         refreshModeUi();
@@ -177,19 +171,19 @@ public class QuickCaptureActivity extends Activity {
 
     private View buildUi() {
         backdrop = new FrameLayout(this);
-        backdrop.setBackgroundColor(Color.parseColor("#8805080D"));
+        backdrop.setBackgroundColor(theme.dark ? Color.parseColor("#99040812") : Color.parseColor("#660F172A"));
         backdrop.setOnClickListener(v -> animateOutAndFinish());
 
         sheetCard = new LinearLayout(this);
         sheetCard.setOrientation(LinearLayout.VERTICAL);
         sheetCard.setPadding(dp(18), dp(10), dp(18), dp(18));
-        sheetCard.setClickable(true); // absorb taps inside sheet
+        sheetCard.setClickable(true);
 
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(COL_SHEET);
-        float r = dp(26);
+        cardBg.setColor(theme.surface);
+        float r = dp(24);
         cardBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        cardBg.setStroke(dp(1), COL_BORDER);
+        cardBg.setStroke(dp(1), theme.line);
         sheetCard.setBackground(cardBg);
 
         FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(
@@ -199,17 +193,17 @@ public class QuickCaptureActivity extends Activity {
 
         // 1. Grab handle pill
         View handle = new View(this);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(40), dp(4));
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
         handleLp.bottomMargin = dp(12);
         handle.setLayoutParams(handleLp);
         GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(Color.parseColor("#334155"));
-        handleBg.setCornerRadius(dp(4));
+        handleBg.setColor(theme.lineStrong);
+        handleBg.setCornerRadius(dp(999));
         handle.setBackground(handleBg);
         sheetCard.addView(handle);
 
-        // 2. Top row: Segmented toggle (Gasto | Ingreso) + close button
+        // 2. Top row: Android pill segmented toggle (Gasto | Ingreso) + close icon button
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -218,9 +212,9 @@ public class QuickCaptureActivity extends Activity {
         segWrap.setOrientation(LinearLayout.HORIZONTAL);
         segWrap.setPadding(dp(3), dp(3), dp(3), dp(3));
         GradientDrawable segBg = new GradientDrawable();
-        segBg.setColor(COL_SURFACE);
-        segBg.setCornerRadius(dp(14));
-        segBg.setStroke(dp(1), COL_BORDER);
+        segBg.setColor(Color.TRANSPARENT);
+        segBg.setCornerRadius(dp(999));
+        segBg.setStroke(dp(1), theme.line);
         segWrap.setBackground(segBg);
         segWrap.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -232,36 +226,46 @@ public class QuickCaptureActivity extends Activity {
         segWrap.addView(tabIngreso);
         topRow.addView(segWrap);
 
-        TextView btnClose = makeText("✕", 16, COL_MUTED, true);
-        btnClose.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        FrameLayout btnClose = new FrameLayout(this);
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         closeLp.leftMargin = dp(8);
         btnClose.setLayoutParams(closeLp);
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setShape(GradientDrawable.OVAL);
+        cBg.setColor(theme.surface2);
+        btnClose.setBackground(cBg);
+        ImageView closeIv = new ImageView(this);
+        closeIv.setImageResource(R.drawable.ic_norte_close);
+        closeIv.setColorFilter(theme.muted);
+        FrameLayout.LayoutParams ciLp = new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER);
+        closeIv.setLayoutParams(ciLp);
+        btnClose.addView(closeIv);
         btnClose.setOnClickListener(v -> animateOutAndFinish());
         topRow.addView(btnClose);
         sheetCard.addView(topRow);
 
         // 3. Hero Amount Display
-        tvAmount = makeText("$0.00", 40, COL_TEXT, true);
+        tvAmount = makeText("$0.00", 38, theme.ink, true);
+        NorteTheme.applyTabular(tvAmount);
         tvAmount.setGravity(Gravity.CENTER);
         tvAmount.setPadding(0, dp(16), 0, dp(2));
         sheetCard.addView(tvAmount);
 
         String sheetName = state.optString("activeSheet", "Datos");
-        tvSheetTag = makeText(sheetName + " · Hoy", 11.5f, COL_MUTED, false);
+        tvSheetTag = makeText(sheetName + " · Hoy", 12, theme.muted, false);
         tvSheetTag.setGravity(Gravity.CENTER);
-        tvSheetTag.setPadding(0, 0, 0, dp(8));
+        tvSheetTag.setPadding(0, 0, 0, dp(10));
         sheetCard.addView(tvSheetTag);
 
-        // 3b. Sleek 1-tap suggestion banner when a bank notification is waiting
+        // 3b. 1-tap suggestion banner when a bank notification is waiting
         pendingBanner = new LinearLayout(this);
         pendingBanner.setOrientation(LinearLayout.HORIZONTAL);
         pendingBanner.setGravity(Gravity.CENTER_VERTICAL);
-        pendingBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        pendingBanner.setPadding(dp(12), dp(9), dp(10), dp(9));
         GradientDrawable pbBg = new GradientDrawable();
-        pbBg.setColor(Color.parseColor("#112621"));
-        pbBg.setCornerRadius(dp(12));
-        pbBg.setStroke(dp(1), Color.parseColor("#1D594A"));
+        pbBg.setColor(theme.accentSoft);
+        pbBg.setCornerRadius(dp(14));
+        pbBg.setStroke(dp(1), theme.alphaColor(theme.accent, 90));
         pendingBanner.setBackground(pbBg);
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -271,8 +275,7 @@ public class QuickCaptureActivity extends Activity {
         sheetCard.addView(pendingBanner);
 
         // 4. Category chip selector (for Expense)
-        tvCatLabel = makeText("CATEGORÍA", 10, COL_MUTED, true);
-        tvCatLabel.setLetterSpacing(0.06f);
+        tvCatLabel = makeMonoLabel("CATEGORÍA");
         tvCatLabel.setPadding(0, 0, 0, dp(6));
         sheetCard.addView(tvCatLabel);
 
@@ -284,8 +287,7 @@ public class QuickCaptureActivity extends Activity {
         sheetCard.addView(catScroll);
 
         // 5. Payment Method / Destination chip selector
-        tvMethodLabel = makeText("MÉTODO DE PAGO", 10, COL_MUTED, true);
-        tvMethodLabel.setLetterSpacing(0.06f);
+        tvMethodLabel = makeMonoLabel("MÉTODO DE PAGO");
         tvMethodLabel.setPadding(0, dp(10), 0, dp(6));
         sheetCard.addView(tvMethodLabel);
 
@@ -296,22 +298,22 @@ public class QuickCaptureActivity extends Activity {
         methodScroll.addView(methodChipRow);
         sheetCard.addView(methodScroll);
 
-        // 6. Optional minimalist note input
+        // 6. Optional minimalist pill note input
         etNote = new EditText(this);
         etNote.setHint("Agregar nota o descripción (opcional)...");
-        etNote.setHintTextColor(Color.parseColor("#64748B"));
-        etNote.setTextColor(COL_TEXT);
-        etNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        etNote.setHintTextColor(theme.muted);
+        etNote.setTextColor(theme.ink);
+        etNote.setTypeface(NorteTheme.sansRegular(this));
+        etNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         etNote.setSingleLine(true);
         etNote.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        etNote.setPadding(dp(14), dp(10), dp(14), dp(10));
+        etNote.setPadding(dp(16), dp(11), dp(16), dp(11));
         GradientDrawable noteBg = new GradientDrawable();
-        noteBg.setColor(COL_SURFACE);
-        noteBg.setCornerRadius(dp(12));
-        noteBg.setStroke(dp(1), COL_BORDER);
+        noteBg.setColor(theme.surface2);
+        noteBg.setCornerRadius(dp(999));
         etNote.setBackground(noteBg);
         LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         noteLp.topMargin = dp(12);
         noteLp.bottomMargin = dp(10);
         etNote.setLayoutParams(noteLp);
@@ -321,7 +323,7 @@ public class QuickCaptureActivity extends Activity {
         sheetCard.addView(buildNumericKeypad());
 
         // 8. Save Action Button
-        btnSave = makeText("Guardar gasto", 15, COL_TEXT, true);
+        btnSave = makeText("Guardar gasto", 15, Color.WHITE, true);
         btnSave.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
@@ -355,11 +357,12 @@ public class QuickCaptureActivity extends Activity {
 
             for (int c = 0; c < rows[r].length; c++) {
                 final String key = rows[r][c];
-                TextView btn = makeText(key, "⌫".equals(key) ? 19 : 21, COL_TEXT, true);
+                TextView btn = makeText(key, "⌫".equals(key) ? 19 : 21, theme.ink, true);
+                NorteTheme.applyTabular(btn);
                 btn.setGravity(Gravity.CENTER);
                 GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.parseColor("#131B26"));
-                bg.setCornerRadius(dp(12));
+                bg.setColor(theme.surface2);
+                bg.setCornerRadius(dp(14));
                 btn.setBackground(bg);
 
                 LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
@@ -383,7 +386,6 @@ public class QuickCaptureActivity extends Activity {
                 amountBuffer = amountBuffer.isEmpty() ? "0." : amountBuffer + ".";
             }
         } else {
-            // Restrict to 2 decimals and max 9 digits before decimal
             int dotIdx = amountBuffer.indexOf('.');
             if (dotIdx != -1) {
                 if (amountBuffer.length() - dotIdx > 2) return;
@@ -402,8 +404,8 @@ public class QuickCaptureActivity extends Activity {
     private void updateAmountDisplay() {
         String shown = amountBuffer.isEmpty() ? "$0.00" : ("$" + amountBuffer);
         tvAmount.setText(shown);
-        tvAmount.setTextColor(amountBuffer.isEmpty() ? Color.parseColor("#64748B")
-                : (isExpense ? COL_TEXT : COL_EMERALD));
+        tvAmount.setTextColor(amountBuffer.isEmpty() ? theme.muted
+                : (isExpense ? theme.ink : theme.positive));
     }
 
     private void switchMode(boolean expense) {
@@ -419,26 +421,28 @@ public class QuickCaptureActivity extends Activity {
     }
 
     private void refreshModeUi() {
-        // Segment styling
         GradientDrawable activeGasto = new GradientDrawable();
-        activeGasto.setColor(COL_ROSE_BG);
-        activeGasto.setCornerRadius(dp(11));
-        activeGasto.setStroke(dp(1), COL_ROSE_BORDER);
+        activeGasto.setColor(theme.negativeSoft);
+        activeGasto.setCornerRadius(dp(999));
 
         GradientDrawable activeIngreso = new GradientDrawable();
-        activeIngreso.setColor(COL_EMERALD);
-        activeIngreso.setCornerRadius(dp(11));
+        activeIngreso.setColor(theme.positiveSoft);
+        activeIngreso.setCornerRadius(dp(999));
 
         if (isExpense) {
             tabGasto.setBackground(activeGasto);
-            tabGasto.setTextColor(COL_ROSE);
+            tabGasto.setTextColor(theme.negative);
+            tabGasto.setTypeface(NorteTheme.sansSemiBold(this));
             tabIngreso.setBackgroundColor(Color.TRANSPARENT);
-            tabIngreso.setTextColor(COL_MUTED);
+            tabIngreso.setTextColor(theme.muted);
+            tabIngreso.setTypeface(NorteTheme.sansMedium(this));
         } else {
             tabIngreso.setBackground(activeIngreso);
-            tabIngreso.setTextColor(COL_EMERALD_DARK);
+            tabIngreso.setTextColor(theme.positive);
+            tabIngreso.setTypeface(NorteTheme.sansSemiBold(this));
             tabGasto.setBackgroundColor(Color.TRANSPARENT);
-            tabGasto.setTextColor(COL_MUTED);
+            tabGasto.setTextColor(theme.muted);
+            tabGasto.setTypeface(NorteTheme.sansMedium(this));
         }
 
         tvCatLabel.setVisibility(isExpense ? View.VISIBLE : View.GONE);
@@ -449,12 +453,12 @@ public class QuickCaptureActivity extends Activity {
         GradientDrawable saveBg = new GradientDrawable();
         saveBg.setCornerRadius(dp(14));
         if (isExpense) {
-            saveBg.setColor(COL_ROSE);
-            btnSave.setTextColor(Color.parseColor("#2A0810"));
+            saveBg.setColor(theme.primary);
+            btnSave.setTextColor(theme.onPrimary);
             btnSave.setText(isSaving ? "Guardando..." : "Guardar gasto");
         } else {
-            saveBg.setColor(COL_EMERALD);
-            btnSave.setTextColor(COL_EMERALD_DARK);
+            saveBg.setColor(theme.positive);
+            btnSave.setTextColor(theme.dark ? Color.parseColor("#070C17") : Color.WHITE);
             btnSave.setText(isSaving ? "Guardando..." : "Guardar ingreso");
         }
         btnSave.setBackground(saveBg);
@@ -466,7 +470,7 @@ public class QuickCaptureActivity extends Activity {
     private void renderPendingSuggestionBanner() {
         if (pendingBanner == null) return;
         pendingBanner.removeAllViews();
-        org.json.JSONArray pending = FinanceStore.getPendingDetections(this);
+        JSONArray pending = FinanceStore.getPendingDetections(this);
         if (pending.length() == 0) {
             pendingBanner.setVisibility(View.GONE);
             return;
@@ -483,17 +487,26 @@ public class QuickCaptureActivity extends Activity {
         final String pMethod = latest.optString("metodoPago", "Efectivo");
         final String pId = latest.optString("id", "");
 
-        String label = "🔔 Notif.: " + (pIsExp ? "−" : "+") + FinanceStore.formatMxn(pAmt) + " · " + pDesc;
-        TextView txt = makeText(label, 11.5f, Color.parseColor("#D1FAE5"), true);
+        ImageView bellIv = new ImageView(this);
+        bellIv.setImageResource(R.drawable.ic_norte_bell);
+        bellIv.setColorFilter(theme.accent);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        biLp.rightMargin = dp(8);
+        bellIv.setLayoutParams(biLp);
+        pendingBanner.addView(bellIv);
+
+        String label = "Notif.: " + (pIsExp ? "−" : "+") + FinanceStore.formatMxn(pAmt) + " · " + pDesc;
+        TextView txt = makeText(label, 12, theme.ink, true);
+        NorteTheme.applyTabular(txt);
         txt.setSingleLine(true);
         txt.setEllipsize(TextUtils.TruncateAt.END);
         txt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         pendingBanner.addView(txt);
 
-        TextView btnUse = makeText("Usar", 11.5f, COL_EMERALD_DARK, true);
-        btnUse.setPadding(dp(10), dp(4), dp(10), dp(4));
+        TextView btnUse = makeText("Usar", 11.5f, theme.accentInk, true);
+        btnUse.setPadding(dp(11), dp(5), dp(11), dp(5));
         GradientDrawable uBg = new GradientDrawable();
-        uBg.setColor(COL_EMERALD);
+        uBg.setColor(theme.accent);
         uBg.setCornerRadius(dp(999));
         btnUse.setBackground(uBg);
         pendingBanner.addView(btnUse);
@@ -506,7 +519,7 @@ public class QuickCaptureActivity extends Activity {
             selectedMethod = matchOption(isExpense ? getPaymentList() : getIncomeDestList(), pMethod);
             etNote.setText(pDesc);
             tvSheetTag.setText("Autocompletado desde notificación · Revisa y guarda");
-            tvSheetTag.setTextColor(COL_EMERALD);
+            tvSheetTag.setTextColor(theme.positive);
             pendingBanner.setVisibility(View.GONE);
             refreshModeUi();
         });
@@ -554,7 +567,6 @@ public class QuickCaptureActivity extends Activity {
             if (active) activeMethodView = chip;
         }
 
-        // Smooth-scroll selected chips into view automatically
         final View targetCat = activeCatView;
         if (targetCat != null && catScroll != null) {
             catScroll.post(() -> catScroll.smoothScrollTo(Math.max(0, targetCat.getLeft() - dp(16)), 0));
@@ -713,28 +725,37 @@ public class QuickCaptureActivity extends Activity {
     }
 
     private TextView makeSegmentTab(String title) {
-        TextView tv = makeText(title, 13.5f, COL_MUTED, true);
+        TextView tv = makeText(title, 13, theme.muted, false);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(0, dp(8), 0, dp(8));
+        tv.setPadding(0, dp(9), 0, dp(9));
         tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return tv;
     }
 
     private TextView makeChip(String text, boolean active, boolean expenseTone) {
-        TextView tv = makeText(text, 12,
-                active ? (expenseTone ? COL_ROSE : COL_EMERALD_DARK) : COL_MUTED,
-                active);
-        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        int activeFg = expenseTone ? theme.primary : theme.positive;
+        int activeBg = expenseTone ? theme.primarySoft : theme.positiveSoft;
+        TextView tv = makeText(text, 12.5f, active ? activeFg : theme.ink2, active);
+        tv.setPadding(dp(14), dp(8), dp(14), dp(8));
         GradientDrawable gd = new GradientDrawable();
         gd.setCornerRadius(dp(999));
         if (active) {
-            gd.setColor(expenseTone ? COL_ROSE_BG : COL_EMERALD);
-            gd.setStroke(dp(1), expenseTone ? COL_ROSE_BORDER : COL_EMERALD);
+            gd.setColor(activeBg);
+            gd.setStroke(dp(1), theme.alphaColor(activeFg, 90));
         } else {
-            gd.setColor(COL_SURFACE);
-            gd.setStroke(dp(1), COL_BORDER);
+            gd.setColor(theme.surface2);
         }
         tv.setBackground(gd);
+        return tv;
+    }
+
+    private TextView makeMonoLabel(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        tv.setTextColor(theme.muted);
+        tv.setTypeface(NorteTheme.monoMedium(this));
+        tv.setLetterSpacing(0.08f);
         return tv;
     }
 
@@ -743,7 +764,7 @@ public class QuickCaptureActivity extends Activity {
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         tv.setTextColor(color);
-        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTypeface(bold ? NorteTheme.sansSemiBold(this) : NorteTheme.sansRegular(this));
         return tv;
     }
 
