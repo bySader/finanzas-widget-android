@@ -19,6 +19,8 @@
 
 const API_TOKEN = ''; // Opcional: escribe aquí un PIN secreto (ej. 'miClave2026') y pon el mismo en la app Android.
 const TEMPLATE_SHEET_NAME = 'Datos';
+const CETES_ANNUAL_RATE = 0.06; // 6.0% anual
+const GBM_ANNUAL_RATE = 0.035;  // 3.5% anual
 
 const SPANISH_MONTHS = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -94,6 +96,9 @@ function handleAction_(payload) {
     }
     if (action === 'createMonth') {
       return createCurrentMonthSheet_(ss, payload.monthName);
+    }
+    if (action === 'updateInvestment') {
+      return updateInvestmentBalance_(ss, payload);
     }
 
     return { ok: false, error: 'Acción no reconocida: ' + action };
@@ -346,6 +351,9 @@ function buildSummary_(ss, requestedSheetName) {
   const currentMonthSuggestion = currentSpanishMonthName_();
   const hasCurrentMonthSheet = monthlySheets.indexOf(currentMonthSuggestion) !== -1;
 
+  const creditosData = buildCreditos_(ss);
+  const inversionesData = buildInversiones_(liquidezItems, tz);
+
   return {
     ok: true,
     spreadsheetTitle: ss.getName(),
@@ -366,6 +374,8 @@ function buildSummary_(ss, requestedSheetName) {
       categorias: presupuestoItems,
       alertas: alerts
     },
+    creditos: creditosData,
+    inversiones: inversionesData,
     ingresosMes: round2_(ingresosTotal),
     movimientos: movimientos,
     catalogos: {
@@ -376,6 +386,252 @@ function buildSummary_(ss, requestedSheetName) {
         : DEFAULT_INCOME_DESTINATIONS
     }
   };
+}
+
+/**
+ * Lee la pestaña "Creditos" (B5:I15 hasta fila "Total =") y calcula días restantes
+ * para corte/pago, uso de línea (%) y total a pagar para no generar intereses.
+ */
+function buildCreditos_(ss) {
+  const sh = ss.getSheetByName('Creditos');
+  if (!sh) {
+    return {
+      disponible: false,
+      totalDisponible: 0,
+      totalLinea: 0,
+      totalDeuda: 0,
+      totalPagoNoIntereses: 0,
+      totalFuturo: 0,
+      tarjetas: []
+    };
+  }
+
+  const maxRows = Math.max(15, Math.min(sh.getLastRow(), 30));
+  const values = sh.getRange(1, 1, maxRows, 10).getValues();
+  const display = sh.getRange(1, 1, maxRows, 10).getDisplayValues();
+  const tarjetas = [];
+  let totalDisponible = 0;
+  let totalLinea = 0;
+  let totalDeuda = 0;
+  let totalPagoNoIntereses = 0;
+  let totalFuturo = 0;
+
+  for (let r = 3; r < values.length; r++) {
+    const nombre = String(display[r][1] || '').trim();
+    const colD = String(display[r][3] || '').trim().toLowerCase();
+    if (colD.indexOf('total') !== -1 || nombre.toLowerCase().indexOf('total') !== -1) {
+      totalDisponible = round2_(toNumber_(values[r][4]));
+      totalLinea = round2_(toNumber_(values[r][5]));
+      totalDeuda = round2_(toNumber_(values[r][6]));
+      totalPagoNoIntereses = round2_(toNumber_(values[r][7]));
+      totalFuturo = round2_(toNumber_(values[r][8]));
+      break;
+    }
+    if (!nombre || nombre.toLowerCase() === 'nombre' || nombre.toLowerCase() === 'creditos') {
+      continue;
+    }
+    const fechaCorte = String(display[r][2] || '').trim();
+    const fechaPago = String(display[r][3] || '').trim();
+    const saldoDisp = round2_(toNumber_(values[r][4]));
+    const linea = round2_(toNumber_(values[r][5]));
+    const saldoTotal = round2_(toNumber_(values[r][6]));
+    const saldoFecha = round2_(toNumber_(values[r][7]));
+    const saldoFuturo = round2_(toNumber_(values[r][8]));
+
+    const diaCorte = extractDayOfMonth_(fechaCorte);
+    const diaPago = extractDayOfMonth_(fechaPago);
+    const diasParaPago = diaPago > 0 ? daysUntilDayOfMonth_(diaPago) : 99;
+    const diasParaCorte = diaCorte > 0 ? daysUntilDayOfMonth_(diaCorte) : 99;
+    const usoPct = linea > 0 ? Math.round((saldoTotal / linea) * 1000) / 10 : 0;
+
+    tarjetas.push({
+      nombre: nombre,
+      fechaCorte: fechaCorte,
+      fechaPago: fechaPago,
+      diaCorte: diaCorte,
+      diaPago: diaPago,
+      diasParaCorte: diasParaCorte,
+      diasParaPago: diasParaPago,
+      saldoDisponible: saldoDisp,
+      lineaCredito: linea,
+      saldoTotal: saldoTotal,
+      saldoFecha: saldoFecha, // monto para no generar intereses
+      saldoFuturo: saldoFuturo,
+      usoPct: usoPct
+    });
+  }
+
+  if (totalLinea === 0 && tarjetas.length > 0) {
+    tarjetas.forEach(function(t) {
+      totalDisponible += t.saldoDisponible;
+      totalLinea += t.lineaCredito;
+      totalDeuda += t.saldoTotal;
+      totalPagoNoIntereses += t.saldoFecha;
+      totalFuturo += t.saldoFuturo;
+    });
+  }
+
+  // Ordenar por próxima fecha de pago (priorizando las que sí tienen saldo a la fecha > 0)
+  tarjetas.sort(function(a, b) {
+    const aHasDue = a.saldoFecha > 0 ? 0 : 1;
+    const bHasDue = b.saldoFecha > 0 ? 0 : 1;
+    if (aHasDue !== bHasDue) return aHasDue - bHasDue;
+    return a.diasParaPago - b.diasParaPago;
+  });
+
+  return {
+    disponible: true,
+    totalDisponible: round2_(totalDisponible),
+    totalLinea: round2_(totalLinea),
+    totalDeuda: round2_(totalDeuda),
+    totalPagoNoIntereses: round2_(totalPagoNoIntereses),
+    totalFuturo: round2_(totalFuturo),
+    usoGlobalPct: totalLinea > 0 ? Math.round((totalDeuda / totalLinea) * 1000) / 10 : 0,
+    tarjetas: tarjetas
+  };
+}
+
+/**
+ * Calcula la proyección diaria compuesta para Cetes (6% anual) y GBM (3.5% anual)
+ * tomando como base el saldo y fecha registrados en Liquidez (B4:D8).
+ */
+function buildInversiones_(liquidezItems, tz) {
+  const configs = [
+    { match: 'cetes', nombre: 'Cetes', rate: CETES_ANNUAL_RATE },
+    { match: 'gbm', nombre: 'GBM', rate: GBM_ANNUAL_RATE }
+  ];
+  const today = new Date();
+  const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12, 0, 0);
+  const items = [];
+  let totalBase = 0;
+  let totalProyectado = 0;
+  let totalGanancia = 0;
+  let totalMensualEst = 0;
+
+  configs.forEach(function(cfg) {
+    let found = null;
+    for (let i = 0; i < liquidezItems.length; i++) {
+      if (String(liquidezItems[i].nombre || '').toLowerCase().indexOf(cfg.match) !== -1) {
+        found = liquidezItems[i];
+        break;
+      }
+    }
+    const saldoBase = found ? toNumber_(found.monto) : 0;
+    const fechaBaseStr = found ? String(found.fecha || '').trim() : '';
+    const baseDate = parseSpanishOrIsoDate_(fechaBaseStr);
+    let dias = 0;
+    if (baseDate) {
+      const diffMs = todayMid.getTime() - baseDate.getTime();
+      dias = Math.max(0, Math.round(diffMs / 86400000));
+    }
+
+    const dailyRate = cfg.rate / 365;
+    const saldoHoy = saldoBase * Math.pow(1 + dailyRate, dias);
+    const ganancia = saldoHoy - saldoBase;
+    const interesDiario = saldoHoy * dailyRate;
+    const interesMensual = saldoHoy * (cfg.rate / 12);
+    const interesAnual = saldoHoy * cfg.rate;
+    const proy30d = saldoHoy * Math.pow(1 + dailyRate, 30);
+
+    totalBase += saldoBase;
+    totalProyectado += saldoHoy;
+    totalGanancia += ganancia;
+    totalMensualEst += interesMensual;
+
+    items.push({
+      nombre: found ? found.nombre : cfg.nombre,
+      tasaAnualPct: round2_(cfg.rate * 100),
+      saldoBase: round2_(saldoBase),
+      fechaBase: fechaBaseStr || Utilities.formatDate(todayMid, tz, 'dd/MM/yyyy'),
+      diasTranscurridos: dias,
+      saldoProyectadoHoy: round2_(saldoHoy),
+      gananciaAcumulada: round2_(ganancia),
+      interesDiario: round2_(interesDiario),
+      interesMensual: round2_(interesMensual),
+      interesAnual: round2_(interesAnual),
+      proyeccion30d: round2_(proy30d)
+    });
+  });
+
+  return {
+    totalBase: round2_(totalBase),
+    totalProyectadoHoy: round2_(totalProyectado),
+    totalGananciaAcumulada: round2_(totalGanancia),
+    totalMensualEstimado: round2_(totalMensualEst),
+    cuentas: items
+  };
+}
+
+/**
+ * Actualiza el saldo real o proyectado de Cetes o GBM en la tabla de Liquidez (B4:D8).
+ */
+function updateInvestmentBalance_(ss, payload) {
+  const monthlySheets = listMonthlySheets_(ss);
+  const sheet = resolveTargetSheet_(ss, payload.sheet, monthlySheets);
+  const cuenta = String(payload.cuenta || '').trim().toLowerCase();
+  const monto = round2_(toNumber_(payload.monto));
+  if (!cuenta || monto < 0) {
+    return { ok: false, error: 'Cuenta o monto inválido.' };
+  }
+
+  const labels = sheet.getRange(4, 2, 5, 1).getDisplayValues();
+  let updated = false;
+  for (let i = 0; i < labels.length; i++) {
+    const lbl = String(labels[i][0] || '').trim().toLowerCase();
+    if (lbl === cuenta || lbl.indexOf(cuenta) !== -1) {
+      const row = 4 + i;
+      sheet.getRange(row, 3).setValue(monto).setNumberFormat(' $ #,##0.00 ');
+      const today = new Date();
+      sheet.getRange(row, 4).setValue(new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12, 0, 0))
+        .setNumberFormat('d/M/yyyy');
+      updated = true;
+      break;
+    }
+  }
+
+  if (!updated) {
+    return { ok: false, error: 'No se encontró la cuenta "' + payload.cuenta + '" en Liquidez.' };
+  }
+  SpreadsheetApp.flush();
+  const summary = buildSummary_(ss, sheet.getName());
+  summary.message = payload.cuenta + ' actualizado en "' + sheet.getName() + '"';
+  return summary;
+}
+
+function extractDayOfMonth_(text) {
+  const m = String(text || '').match(/(\d{1,2})/);
+  if (!m) return 0;
+  const d = parseInt(m[1], 10);
+  return (d >= 1 && d <= 31) ? d : 0;
+}
+
+function daysUntilDayOfMonth_(targetDay) {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const today = new Date(y, m, now.getDate(), 12, 0, 0);
+
+  const daysInThisMonth = new Date(y, m + 1, 0).getDate();
+  const candidate1 = new Date(y, m, Math.min(targetDay, daysInThisMonth), 12, 0, 0);
+  if (candidate1.getTime() >= today.getTime()) {
+    return Math.round((candidate1.getTime() - today.getTime()) / 86400000);
+  }
+  const daysInNextMonth = new Date(y, m + 2, 0).getDate();
+  const candidate2 = new Date(y, m + 1, Math.min(targetDay, daysInNextMonth), 12, 0, 0);
+  return Math.round((candidate2.getTime() - today.getTime()) / 86400000);
+}
+
+function parseSpanishOrIsoDate_(str) {
+  if (!str) return null;
+  const dmy = String(str).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (dmy) {
+    return new Date(parseInt(dmy[3], 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10), 12, 0, 0);
+  }
+  const iso = String(str).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    return new Date(parseInt(iso[1], 10), parseInt(iso[2], 10) - 1, parseInt(iso[3], 10), 12, 0, 0);
+  }
+  return null;
 }
 
 /**

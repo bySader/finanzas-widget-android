@@ -79,11 +79,13 @@ public class MainActivity extends Activity {
 
     // Tab containers
     private LinearLayout panelResumen;
+    private LinearLayout panelCreditos;
     private LinearLayout panelGraficos;
     private LinearLayout panelMovs;
 
     // Bottom nav items
     private TextView navResumen;
+    private TextView navCreditos;
     private TextView navGraficos;
     private TextView navMovs;
 
@@ -92,9 +94,16 @@ public class MainActivity extends Activity {
     private TextView tvHeroBalance;
     private TextView tvHeroSub;
     private LinearLayout accountPillsRow;
+    private LinearLayout inversionesContainer;
     private ChartsView.DonutChartView donutChart;
     private LinearLayout donutLegend;
     private LinearLayout budgetListContainer;
+
+    // Créditos views
+    private TextView tvCredNoInteres;
+    private TextView tvCredMeta;
+    private ProgressBar pbCredGlobal;
+    private LinearLayout creditCardsContainer;
 
     // Gráficos views
     private TextView tvFlowIncome;
@@ -199,10 +208,12 @@ public class MainActivity extends Activity {
         contentHost.setPadding(dp(16), dp(6), dp(16), dp(92));
 
         panelResumen = buildResumenTab();
+        panelCreditos = buildCreditosTab();
         panelGraficos = buildGraficosTab();
         panelMovs = buildMovimientosTab();
 
         contentHost.addView(panelResumen);
+        contentHost.addView(panelCreditos);
         contentHost.addView(panelGraficos);
         contentHost.addView(panelMovs);
 
@@ -214,16 +225,19 @@ public class MainActivity extends Activity {
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackgroundColor(COL_BG);
-        navBar.setPadding(dp(10), dp(10), dp(10), dp(12));
+        navBar.setPadding(dp(8), dp(10), dp(8), dp(12));
 
         navResumen = makeNavItem("Resumen");
         navResumen.setOnClickListener(v -> switchTab(0));
+        navCreditos = makeNavItem("Créditos");
+        navCreditos.setOnClickListener(v -> switchTab(1));
         navGraficos = makeNavItem("Gráficos");
-        navGraficos.setOnClickListener(v -> switchTab(1));
-        navMovs = makeNavItem("Movimientos");
-        navMovs.setOnClickListener(v -> switchTab(2));
+        navGraficos.setOnClickListener(v -> switchTab(2));
+        navMovs = makeNavItem("Movs");
+        navMovs.setOnClickListener(v -> switchTab(3));
 
         navBar.addView(navResumen);
+        navBar.addView(navCreditos);
         navBar.addView(navGraficos);
         navBar.addView(navMovs);
         root.addView(navBar);
@@ -284,6 +298,16 @@ public class MainActivity extends Activity {
         hero.addView(pillsScroll);
         wrap.addView(hero);
 
+        // Inversiones Projection Card (Cetes 6% · GBM 3.5%)
+        LinearLayout invCard = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(invCard, 12);
+        invCard.addView(makeSectionLabel("PROYECCIÓN INVERSIONES (CETES 6% · GBM 3.5%)"));
+        inversionesContainer = new LinearLayout(this);
+        inversionesContainer.setOrientation(LinearLayout.VERTICAL);
+        inversionesContainer.setPadding(0, dp(8), 0, 0);
+        invCard.addView(inversionesContainer);
+        wrap.addView(invCard);
+
         // Donut Chart Card
         LinearLayout donutCard = makeCard(COL_CARD, COL_BORDER);
         setTopMargin(donutCard, 12);
@@ -320,6 +344,33 @@ public class MainActivity extends Activity {
         budgetListContainer.setPadding(0, dp(6), 0, 0);
         presCard.addView(budgetListContainer);
         wrap.addView(presCard);
+
+        return wrap;
+    }
+
+    private LinearLayout buildCreditosTab() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout hero = makeCard(COL_CARD, COL_BORDER);
+        setTopMargin(hero, 10);
+        hero.addView(makeSectionLabel("PAGO PARA NO GENERAR INTERESES"));
+        tvCredNoInteres = makeText("$0.00", 30, COL_TEXT, true);
+        tvCredNoInteres.setPadding(0, dp(4), 0, dp(2));
+        hero.addView(tvCredNoInteres);
+
+        tvCredMeta = makeText("Deuda total: $0 · Disponible: $0", 12, COL_MUTED, false);
+        hero.addView(tvCredMeta);
+
+        pbCredGlobal = makeThinBar(COL_EMERALD);
+        setTopMargin(pbCredGlobal, 12);
+        hero.addView(pbCredGlobal);
+        wrap.addView(hero);
+
+        creditCardsContainer = new LinearLayout(this);
+        creditCardsContainer.setOrientation(LinearLayout.VERTICAL);
+        setTopMargin(creditCardsContainer, 12);
+        wrap.addView(creditCardsContainer);
 
         return wrap;
     }
@@ -460,12 +511,14 @@ public class MainActivity extends Activity {
     private void switchTab(int idx) {
         activeTab = idx;
         panelResumen.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
-        panelGraficos.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        panelMovs.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        panelCreditos.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        panelGraficos.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        panelMovs.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
 
         styleNavItem(navResumen, idx == 0);
-        styleNavItem(navGraficos, idx == 1);
-        styleNavItem(navMovs, idx == 2);
+        styleNavItem(navCreditos, idx == 1);
+        styleNavItem(navGraficos, idx == 2);
+        styleNavItem(navMovs, idx == 3);
     }
 
     private void styleNavItem(TextView tv, boolean active) {
@@ -529,14 +582,242 @@ public class MainActivity extends Activity {
             }
         }
 
-        // 2. Donut Chart & Budget Progress List
+        // 2. Inversiones Projection Card (Cetes 6% · GBM 3.5%)
+        renderInversionesCard();
+
+        // 3. Donut Chart & Budget Progress List
         renderDonutAndBudget(pres);
 
-        // 3. Charts Tab (Flow + Daily Bar Chart + Top Categories)
+        // 4. Créditos Tab (Corte, Pago, No-Interest balance)
+        renderCreditosTab();
+
+        // 5. Charts Tab (Flow + Daily Bar Chart + Top Categories)
         renderChartsTab(pres);
 
-        // 4. Movements Tab
+        // 6. Movements Tab
         renderMovementsOnly();
+    }
+
+    private void renderInversionesCard() {
+        inversionesContainer.removeAllViews();
+        JSONObject inv = currentState.optJSONObject("inversiones");
+        JSONArray cuentas = inv != null ? inv.optJSONArray("cuentas") : null;
+
+        if (cuentas == null || cuentas.length() == 0) {
+            inversionesContainer.addView(makeText(
+                    "Actualiza Code.gs en Apps Script (Administrar implementaciones → Nueva versión) para ver la proyección automática de Cetes (6%) y GBM (3.5%).",
+                    11.5f, COL_MUTED, false));
+            return;
+        }
+
+        for (int i = 0; i < cuentas.length(); i++) {
+            final JSONObject c = cuentas.optJSONObject(i);
+            if (c == null) continue;
+            final String nombre = c.optString("nombre", "");
+            double tasa = c.optDouble("tasaAnualPct", 0);
+            double base = c.optDouble("saldoBase", 0);
+            double proyHoy = c.optDouble("saldoProyectadoHoy", base);
+            double ganancia = c.optDouble("gananciaAcumulada", 0);
+            double mensual = c.optDouble("interesMensual", 0);
+            double diario = c.optDouble("interesDiario", 0);
+            int dias = c.optInt("diasTranscurridos", 0);
+            String fechaBase = c.optString("fechaBase", "");
+
+            LinearLayout row = makeCard(COL_SURFACE, COL_BORDER);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            if (i > 0) setTopMargin(row, 8);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView title = makeText(nombre + "  ·  " + tasa + "% anual", 12.5f, COL_TEXT, true);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(title);
+            top.addView(makeText(FinanceStore.formatMxn(proyHoy), 14, COL_EMERALD, true));
+            row.addView(top);
+
+            String sub = "Base: " + FinanceStore.formatMxn(base) + " (" + fechaBase + ") · +"
+                    + FinanceStore.formatMxn(ganancia) + " en " + dias + "d";
+            TextView tvSub = makeText(sub, 11, COL_MUTED, false);
+            tvSub.setPadding(0, dp(3), 0, 0);
+            row.addView(tvSub);
+
+            String rates = "Diario: +" + FinanceStore.formatMxn(diario)
+                    + "  ·  Mensual est.: +" + FinanceStore.formatMxn(mensual)
+                    + "  ·  Toca para ajustar";
+            TextView tvRates = makeText(rates, 10.5f, Color.parseColor("#64748B"), false);
+            tvRates.setPadding(0, dp(2), 0, 0);
+            row.addView(tvRates);
+
+            final double finalProy = proyHoy;
+            row.setOnClickListener(v -> showUpdateInvestmentDialog(nombre, base, finalProy));
+            inversionesContainer.addView(row);
+        }
+    }
+
+    private void showUpdateInvestmentDialog(final String cuenta, final double base, final double proyectado) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(14), dp(20), dp(8));
+
+        TextView info = new TextView(this);
+        info.setText("Base en Sheet: " + FinanceStore.formatMxn(base)
+                + "\nProyección a hoy: " + FinanceStore.formatMxn(proyectado)
+                + "\n\nEscribe el saldo real que ves en la app de " + cuenta + " (o deja la proyección):");
+        info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        box.addView(info);
+
+        final EditText etMonto = new EditText(this);
+        etMonto.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etMonto.setText(String.format(java.util.Locale.US, "%.2f", proyectado));
+        box.addView(etMonto);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Actualizar " + cuenta)
+                .setView(box)
+                .setPositiveButton("Guardar en Sheet", (d, w) -> {
+                    double val;
+                    try {
+                        val = Double.parseDouble(etMonto.getText().toString().trim().replace(",", ""));
+                    } catch (Exception ex) {
+                        Toast.makeText(this, "Monto inválido", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    sendInvestmentUpdate(cuenta, val);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void sendInvestmentUpdate(final String cuenta, final double monto) {
+        final String sheet = currentState != null ? currentState.optString("activeSheet", "Datos") : "Datos";
+        tvSubtitle.setText("Actualizando " + cuenta + "...");
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", "updateInvestment");
+                payload.put("sheet", sheet);
+                payload.put("cuenta", cuenta);
+                payload.put("monto", monto);
+                final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
+                mainHandler.post(() -> {
+                    if (res.optBoolean("ok", false)) {
+                        currentState = res;
+                        renderState();
+                        Toast.makeText(MainActivity.this, cuenta + " actualizado ✓", Toast.LENGTH_SHORT).show();
+                    } else {
+                        renderState();
+                        Toast.makeText(MainActivity.this, res.optString("error", "Error al actualizar"), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (final Exception e) {
+                mainHandler.post(() -> {
+                    renderState();
+                    Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void renderCreditosTab() {
+        creditCardsContainer.removeAllViews();
+        JSONObject cred = currentState.optJSONObject("creditos");
+        if (cred == null || !cred.optBoolean("disponible", false)) {
+            tvCredNoInteres.setText("$0.00");
+            tvCredMeta.setText("Actualiza Code.gs en Apps Script para sincronizar la pestaña Creditos.");
+            setBarProgress(pbCredGlobal, 0, COL_EMERALD);
+            creditCardsContainer.addView(makeText(
+                    "Cuando pegues el nuevo Code.gs en tu Google Sheet (Implementar → Administrar implementaciones → Nueva versión), aquí verás tus tarjetas, fechas de corte/pago y el monto exacto para no generar intereses.",
+                    12, COL_MUTED, false));
+            return;
+        }
+
+        double noInt = cred.optDouble("totalPagoNoIntereses", 0);
+        double deuda = cred.optDouble("totalDeuda", 0);
+        double disp = cred.optDouble("totalDisponible", 0);
+        double linea = cred.optDouble("totalLinea", 0);
+        double usoPct = cred.optDouble("usoGlobalPct", 0);
+
+        tvCredNoInteres.setText(FinanceStore.formatMxn(noInt));
+        tvCredNoInteres.setTextColor(noInt > 0 ? COL_TEXT : COL_EMERALD);
+        tvCredMeta.setText("Deuda total: " + FinanceStore.formatMxn(deuda)
+                + "  ·  Disp.: " + FinanceStore.formatMxn(disp)
+                + " (" + String.format(java.util.Locale.US, "%.0f%%", usoPct) + " uso)");
+        int barColor = usoPct >= 70 ? COL_ROSE : (usoPct >= 40 ? COL_WARN : COL_EMERALD);
+        setBarProgress(pbCredGlobal, (int) Math.round(Math.min(100, Math.max(0, usoPct))), barColor);
+
+        JSONArray tarjetas = cred.optJSONArray("tarjetas");
+        if (tarjetas == null || tarjetas.length() == 0) {
+            creditCardsContainer.addView(makeText("No se encontraron tarjetas en la pestaña Creditos.", 12, COL_MUTED, false));
+            return;
+        }
+
+        for (int i = 0; i < tarjetas.length(); i++) {
+            JSONObject t = tarjetas.optJSONObject(i);
+            if (t == null) continue;
+
+            LinearLayout card = makeCard(COL_CARD, COL_BORDER);
+            if (i > 0) setTopMargin(card, 10);
+
+            String nombre = t.optString("nombre", "");
+            double sFecha = t.optDouble("saldoFecha", 0);
+            double sTotal = t.optDouble("saldoTotal", 0);
+            double sDisp = t.optDouble("saldoDisponible", 0);
+            double sFuturo = t.optDouble("saldoFuturo", 0);
+            double tLinea = t.optDouble("lineaCredito", 0);
+            double tUso = t.optDouble("usoPct", 0);
+            int dPago = t.optInt("diasParaPago", 99);
+            String fCorte = t.optString("fechaCorte", "");
+            String fPago = t.optString("fechaPago", "");
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView nameTv = makeText(nombre, 15, COL_TEXT, true);
+            nameTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(nameTv);
+
+            String badgeTxt = dPago == 0 ? "Paga hoy" : (dPago == 1 ? "Mañana" : ("Pago en " + dPago + "d"));
+            int badgeCol = (sFecha > 0 && dPago <= 5) ? COL_ROSE
+                    : ((sFecha > 0 && dPago <= 10) ? COL_WARN : COL_MUTED);
+            TextView badge = makeText(badgeTxt, 11, badgeCol, true);
+            badge.setPadding(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setCornerRadius(dp(999));
+            bBg.setColor((sFecha > 0 && dPago <= 5) ? Color.parseColor("#2B161E")
+                    : ((sFecha > 0 && dPago <= 10) ? Color.parseColor("#2A2210") : COL_SURFACE));
+            badge.setBackground(bBg);
+            top.addView(badge);
+            card.addView(top);
+
+            TextView dueLabel = makeText("No generar intereses: " + FinanceStore.formatMxn(sFecha),
+                    13.5f, sFecha > 0 ? COL_TEXT : COL_EMERALD, true);
+            dueLabel.setPadding(0, dp(6), 0, dp(2));
+            card.addView(dueLabel);
+
+            card.addView(makeText("Corte: " + fCorte + "  ·  Pago: " + fPago, 11.5f, COL_MUTED, false));
+
+            int tcColor = tUso >= 70 ? COL_ROSE : (tUso >= 40 ? COL_WARN : COL_EMERALD);
+            ProgressBar tBar = makeThinBar(tcColor);
+            setTopMargin(tBar, 9);
+            setBarProgress(tBar, (int) Math.round(Math.min(100, Math.max(0, tUso))), tcColor);
+            card.addView(tBar);
+
+            String details = "Deuda: " + FinanceStore.formatMxn(sTotal)
+                    + "  ·  Disp.: " + FinanceStore.formatMxn(sDisp)
+                    + "  ·  Línea: " + FinanceStore.formatMxn(tLinea);
+            TextView detTv = makeText(details, 11, COL_MUTED, false);
+            detTv.setPadding(0, dp(6), 0, 0);
+            card.addView(detTv);
+
+            if (sFuturo != 0) {
+                card.addView(makeText("Saldo futuro: " + FinanceStore.formatMxn(sFuturo), 11, Color.parseColor("#64748B"), false));
+            }
+            creditCardsContainer.addView(card);
+        }
     }
 
     private void renderDonutAndBudget(JSONObject pres) {
