@@ -675,7 +675,9 @@ public class FinanceStore {
 
     private static synchronized void recordCreditOverlay(Context ctx, JSONObject state, String cardName, double deltaDeuda) {
         if (cardName == null || cardName.isEmpty() || deltaDeuda == 0) return;
-        String key = normalizeCardKey(cardName);
+        String resolved = matchCreditCardName(cardName, state);
+        String finalName = resolved.isEmpty() ? cardName : resolved;
+        String key = normalizeCardKey(finalName);
         if (key.isEmpty()) return;
 
         double baseSheetTotal = -1;
@@ -761,7 +763,8 @@ public class FinanceStore {
         JSONObject cred = state.optJSONObject("creditos");
         JSONArray tarjetas = cred != null ? cred.optJSONArray("tarjetas") : null;
         if (tarjetas == null) return;
-        String key = normalizeCardKey(cardName);
+        String resolved = matchCreditCardName(cardName, state);
+        String key = normalizeCardKey(resolved.isEmpty() ? cardName : resolved);
         try {
             double totalDisp = 0, totalLinea = 0, totalDeuda = 0, totalNoInt = 0, totalFut = 0;
             for (int i = 0; i < tarjetas.length(); i++) {

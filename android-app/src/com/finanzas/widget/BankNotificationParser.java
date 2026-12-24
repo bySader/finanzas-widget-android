@@ -34,7 +34,10 @@ public class BankNotificationParser {
 
     private static final String[] INCOME_KEYWORDS = new String[]{
             "abono", "abonó", "deposito", "depósito", "recibiste", "transferencia recibida",
-            "pago recibido", "reembolso", "devolucion", "devolución", "nomina", "nómina",
+            "pago recibido", "reembolso", "devolucion", "devolución",
+            "pago de nomina", "pago de nómina", "deposito de nomina", "depósito de nómina",
+            "abono de nomina", "abono de nómina", "dispersion de nomina", "dispersión de nómina",
+            "recibiste tu nomina", "recibiste tu nómina",
             "spei recibido", "rendimiento", "cashback", "acreditado", "ingreso", "bonificacion",
             "bonificación", "te transfirieron", "te enviaron"
     };
@@ -43,7 +46,9 @@ public class BankNotificationParser {
             "compra", "cargo", "pagaste", "pago en", "pago a", "pago realizado", "retiro",
             "consumo", "autorizacion", "autorización", "aprobada", "aprobado", "cobro",
             "transferencia enviada", "enviaste", "spei enviado", "suscripcion", "suscripción",
-            "domiciliacion", "domiciliación", "gasto", "transaccion", "transacción", "usaste"
+            "domiciliacion", "domiciliación", "gasto", "transaccion", "transacción", "usaste",
+            "pago de tarjeta", "pago de tarjetas", "pago a tarjeta",
+            "tarjetas de crédito propias", "tarjetas de credito propias"
     };
 
     private static final String[] IGNORE_KEYWORDS = new String[]{
@@ -62,6 +67,45 @@ public class BankNotificationParser {
             if (lower.contains(b)) return true;
         }
         return false;
+    }
+
+    private static String normalizeText(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toLowerCase(Locale.US);
+        s = s.replace("á", "a").replace("é", "e").replace("í", "i")
+             .replace("ó", "o").replace("ú", "u").replace("ñ", "n");
+        return s.replaceAll("\\s+", " ");
+    }
+
+    public static boolean isOwnCreditCardPaymentText(String text) {
+        String n = normalizeText(text);
+        if (n.isEmpty()) return false;
+        String[] phrases = new String[]{
+                "pago de tarjetas de credito propias",
+                "pago de tarjeta de credito propia",
+                "tarjetas de credito propias",
+                "tarjeta de credito propia",
+                "pago de tarjetas propias",
+                "pago tarjeta propia",
+                "pago de tarjetas de credito",
+                "pago de tarjeta de credito",
+                "pago a tarjeta de credito",
+                "pago tarjeta de credito",
+                "pago de tdc",
+                "pago a tdc",
+                "pago tdc"
+        };
+        return containsAny(n, phrases);
+    }
+
+    public static String guessTargetCreditCard(String text) {
+        String n = normalizeText(text);
+        if (n.isEmpty()) return "";
+        if (n.contains("gold") || n.contains("oro")) return "Banorte Gold";
+        if (n.contains("amex") || n.contains("american express")) return "AMEX";
+        if (n.contains("liverpool")) return "Liverpool TC";
+        if (n.contains("clasica") || n.contains("clasic") || n.contains("classic")) return "Banorte Clásica";
+        return "";
     }
 
     /**
@@ -86,8 +130,9 @@ public class BankNotificationParser {
         }
 
         boolean knownBank = isLikelyBankApp(pkg);
+        boolean ownCardPay = isOwnCreditCardPaymentText(full);
         boolean isIncome = containsAny(lower, INCOME_KEYWORDS);
-        boolean isExpense = containsAny(lower, EXPENSE_KEYWORDS);
+        boolean isExpense = ownCardPay || containsAny(lower, EXPENSE_KEYWORDS);
 
         // Require either a known bank app OR explicit movement keywords
         if (!knownBank && !isIncome && !isExpense) {
@@ -110,21 +155,35 @@ public class BankNotificationParser {
         }
         if (amount <= 0) return null;
 
-        // Determine movement type (income wins if explicitly "abono/depósito/recibiste/reembolso")
         String tipo;
-        if (isIncome && !lower.contains("compra")) {
-            tipo = "ingreso";
-        } else if (isExpense) {
-            tipo = "gasto";
-        } else if (isIncome) {
-            tipo = "ingreso";
-        } else {
-            return null;
-        }
+        String desc;
+        String metodoPago;
+        String categoria;
+        String tarjetaAbono = "";
 
-        String desc = extractDescription(safeTitle, safeText, tipo);
-        String metodoPago = guessPaymentMethod(pkg, lower, tipo);
-        String categoria = "ingreso".equals(tipo) ? "Ingreso" : guessCategory(lower);
+        if (ownCardPay) {
+            tipo = "gasto";
+            categoria = "Tarjetas de Credito";
+            metodoPago = "Nomina";
+            tarjetaAbono = guessTargetCreditCard(full);
+            String nFull = normalizeText(full);
+            desc = nFull.contains("propias") || nFull.contains("propia")
+                    ? "Pago de tarjetas de crédito propias"
+                    : "Pago de tarjeta de crédito";
+        } else {
+            if (isIncome && !lower.contains("compra")) {
+                tipo = "ingreso";
+            } else if (isExpense) {
+                tipo = "gasto";
+            } else if (isIncome) {
+                tipo = "ingreso";
+            } else {
+                return null;
+            }
+            desc = extractDescription(safeTitle, safeText, tipo);
+            metodoPago = guessPaymentMethod(pkg, lower, tipo);
+            categoria = "ingreso".equals(tipo) ? "Ingreso" : guessCategory(lower);
+        }
 
         try {
             JSONObject obj = new JSONObject();
@@ -138,6 +197,9 @@ public class BankNotificationParser {
             obj.put("descripcion", desc);
             obj.put("categoria", categoria);
             obj.put("metodoPago", metodoPago);
+            if (!tarjetaAbono.isEmpty()) {
+                obj.put("tarjetaAbono", tarjetaAbono);
+            }
             obj.put("rawTitle", safeTitle);
             obj.put("rawText", safeText);
             obj.put("fecha", FinanceStore.todayIso());

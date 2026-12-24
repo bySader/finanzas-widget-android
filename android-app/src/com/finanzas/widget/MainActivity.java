@@ -1948,7 +1948,16 @@ public class MainActivity extends Activity {
             for (int i = 0; i < pending.length(); i++) {
                 final JSONObject item = pending.optJSONObject(i);
                 if (item == null) continue;
-                final boolean isExp = "gasto".equalsIgnoreCase(item.optString("tipo", "gasto"));
+                final String rawCombined = (item.optString("rawTitle", "") + " "
+                        + item.optString("rawText", "") + " "
+                        + item.optString("descripcion", "")).trim();
+                final boolean ownCardPay = BankNotificationParser.isOwnCreditCardPaymentText(rawCombined);
+                final boolean isExp = ownCardPay || "gasto".equalsIgnoreCase(item.optString("tipo", "gasto"));
+                final String pCat = ownCardPay ? "Tarjetas de Credito" : item.optString("categoria", "Comida");
+                final String pMethod = ownCardPay ? "Nomina" : item.optString("metodoPago", "Efectivo");
+                final String pTargetCard = !item.optString("tarjetaAbono", "").isEmpty()
+                        ? item.optString("tarjetaAbono", "")
+                        : (ownCardPay ? BankNotificationParser.guessTargetCreditCard(rawCombined) : "");
                 final String pid = item.optString("id", "");
 
                 LinearLayout row = makeCard(theme.surface, theme.line, 16);
@@ -1961,8 +1970,10 @@ public class MainActivity extends Activity {
                 TextView t = makeText(titleTxt, 13, isExp ? theme.negative : theme.positive, true);
                 NorteTheme.applyTabular(t);
                 row.addView(t);
-                row.addView(makeText(item.optString("categoria", "") + " · " + item.optString("metodoPago", "")
-                        + " · " + item.optString("appLabel", ""), 11, theme.muted, false));
+                String subLine = ownCardPay
+                        ? ("Tarjetas de Credito · Sale de Nomina" + (pTargetCard.isEmpty() ? "" : (" → " + pTargetCard)))
+                        : (pCat + " · " + pMethod + " · " + item.optString("appLabel", ""));
+                row.addView(makeText(subLine, 11, theme.muted, false));
 
                 LinearLayout actions = new LinearLayout(this);
                 actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -1975,8 +1986,11 @@ public class MainActivity extends Activity {
                     qi.putExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION, isExp ? "gasto" : "ingreso");
                     qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_AMOUNT, String.format(Locale.US, "%.2f", item.optDouble("monto", 0)));
                     qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_DESC, item.optString("descripcion", ""));
-                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_CAT, item.optString("categoria", "Comida"));
-                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_METHOD, item.optString("metodoPago", "Efectivo"));
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_CAT, pCat);
+                    qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_METHOD, pMethod);
+                    if (!pTargetCard.isEmpty()) {
+                        qi.putExtra(QuickCaptureActivity.EXTRA_PREFILL_TARGET_CARD, pTargetCard);
+                    }
                     qi.putExtra(QuickCaptureActivity.EXTRA_PENDING_ID, pid);
                     startActivityForResult(qi, REQ_QUICK_CAPTURE);
                     overridePendingTransition(0, 0);

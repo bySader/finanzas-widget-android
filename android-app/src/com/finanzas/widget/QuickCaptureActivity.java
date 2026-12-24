@@ -50,6 +50,7 @@ public class QuickCaptureActivity extends Activity {
     public static final String EXTRA_PREFILL_DESC = "prefill_desc";
     public static final String EXTRA_PREFILL_CAT = "prefill_cat";
     public static final String EXTRA_PREFILL_METHOD = "prefill_method";
+    public static final String EXTRA_PREFILL_TARGET_CARD = "prefill_target_card";
     public static final String EXTRA_PENDING_ID = "pending_detection_id";
 
     private JSONObject state;
@@ -110,11 +111,13 @@ public class QuickCaptureActivity extends Activity {
         initDefaultsFromState();
 
         String preDesc = "";
+        String preTargetCard = "";
         if (intent != null) {
             String preAmount = intent.getStringExtra(EXTRA_PREFILL_AMOUNT);
             String descExtra = intent.getStringExtra(EXTRA_PREFILL_DESC);
             String preCat = intent.getStringExtra(EXTRA_PREFILL_CAT);
             String preMethod = intent.getStringExtra(EXTRA_PREFILL_METHOD);
+            String targetExtra = intent.getStringExtra(EXTRA_PREFILL_TARGET_CARD);
             String pid = intent.getStringExtra(EXTRA_PENDING_ID);
 
             if (!TextUtils.isEmpty(preAmount)) amountBuffer = preAmount.trim();
@@ -124,7 +127,21 @@ public class QuickCaptureActivity extends Activity {
                 List<String> pool = isExpense ? getPaymentList() : getIncomeDestList();
                 selectedMethod = matchOption(pool, preMethod.trim());
             }
+            if (!TextUtils.isEmpty(targetExtra)) preTargetCard = targetExtra.trim();
             if (!TextUtils.isEmpty(pid)) pendingDetectionId = pid.trim();
+        }
+
+        // Retroactive detection for "Pago de tarjetas de crédito propias"
+        if (BankNotificationParser.isOwnCreditCardPaymentText(preDesc) || !TextUtils.isEmpty(preTargetCard)) {
+            isExpense = true;
+            selectedCategory = matchOption(getCategoryList(), "Tarjetas de Credito");
+            selectedMethod = matchOption(getLiquidPaymentList(), "Nomina");
+            String cardHint = !TextUtils.isEmpty(preTargetCard)
+                    ? preTargetCard
+                    : BankNotificationParser.guessTargetCreditCard(preDesc);
+            if (!TextUtils.isEmpty(cardHint)) {
+                selectedTargetCard = matchOption(getCreditCardOptions(), cardHint);
+            }
         }
 
         etNote.setText(preDesc);
@@ -482,15 +499,24 @@ public class QuickCaptureActivity extends Activity {
 
         tvCatLabel.setVisibility(isExpense ? View.VISIBLE : View.GONE);
         catScroll.setVisibility(isExpense ? View.VISIBLE : View.GONE);
-        tvMethodLabel.setText(isExpense ? "MÉTODO DE PAGO" : "CUENTA DESTINO");
+        boolean isCardPay = isExpense && isCreditCardCategory(selectedCategory);
+        tvMethodLabel.setText(isExpense
+                ? (isCardPay ? "CUENTA DE ORIGEN (DE DÓNDE SALE)" : "MÉTODO DE PAGO")
+                : "CUENTA DESTINO");
         etNote.setHint(isExpense ? "Nota opcional (ej. Café, Tacos...)" : "Concepto opcional (ej. Reembolso...)");
 
         GradientDrawable saveBg = new GradientDrawable();
         saveBg.setCornerRadius(dp(14));
+        btnSave.setSingleLine(true);
+        btnSave.setEllipsize(TextUtils.TruncateAt.END);
         if (isExpense) {
             saveBg.setColor(theme.primary);
             btnSave.setTextColor(theme.onPrimary);
-            btnSave.setText(isSaving ? "Guardando..." : "Guardar gasto");
+            if (isCardPay && !TextUtils.isEmpty(selectedTargetCard)) {
+                btnSave.setText(isSaving ? "Guardando..." : ("Guardar pago a " + selectedTargetCard));
+            } else {
+                btnSave.setText(isSaving ? "Guardando..." : "Guardar gasto");
+            }
         } else {
             saveBg.setColor(theme.positive);
             btnSave.setTextColor(theme.dark ? Color.parseColor("#070C17") : Color.WHITE);
@@ -515,11 +541,18 @@ public class QuickCaptureActivity extends Activity {
             pendingBanner.setVisibility(View.GONE);
             return;
         }
-        final boolean pIsExp = "gasto".equalsIgnoreCase(latest.optString("tipo", "gasto"));
+        final String rawCombined = (latest.optString("rawTitle", "") + " "
+                + latest.optString("rawText", "") + " "
+                + latest.optString("descripcion", "")).trim();
+        final boolean ownCardPay = BankNotificationParser.isOwnCreditCardPaymentText(rawCombined);
+        final boolean pIsExp = ownCardPay || "gasto".equalsIgnoreCase(latest.optString("tipo", "gasto"));
         final double pAmt = latest.optDouble("monto", 0);
         final String pDesc = latest.optString("descripcion", "");
-        final String pCat = latest.optString("categoria", "Comida");
-        final String pMethod = latest.optString("metodoPago", "Efectivo");
+        final String pCat = ownCardPay ? "Tarjetas de Credito" : latest.optString("categoria", "Comida");
+        final String pMethod = ownCardPay ? "Nomina" : latest.optString("metodoPago", "Efectivo");
+        final String pTargetCard = !latest.optString("tarjetaAbono", "").isEmpty()
+                ? latest.optString("tarjetaAbono", "")
+                : (ownCardPay ? BankNotificationParser.guessTargetCreditCard(rawCombined) : "");
         final String pId = latest.optString("id", "");
 
         ImageView bellIv = new ImageView(this);
@@ -551,9 +584,15 @@ public class QuickCaptureActivity extends Activity {
             amountBuffer = String.format(java.util.Locale.US, "%.2f", pAmt);
             pendingDetectionId = pId;
             selectedCategory = matchOption(getCategoryList(), pCat);
-            selectedMethod = matchOption(isExpense ? getPaymentList() : getIncomeDestList(), pMethod);
+            List<String> pool = ownCardPay ? getLiquidPaymentList() : (isExpense ? getPaymentList() : getIncomeDestList());
+            selectedMethod = matchOption(pool, pMethod);
+            if (!TextUtils.isEmpty(pTargetCard)) {
+                selectedTargetCard = matchOption(getCreditCardOptions(), pTargetCard);
+            }
             etNote.setText(pDesc);
-            tvSheetTag.setText("Autocompletado desde notificación · Revisa y guarda");
+            tvSheetTag.setText(ownCardPay
+                    ? "Pago a TC desde Nómina · Elige la tarjeta y guarda"
+                    : "Autocompletado desde notificación · Revisa y guarda");
             tvSheetTag.setTextColor(theme.positive);
             pendingBanner.setVisibility(View.GONE);
             refreshModeUi();
@@ -588,6 +627,11 @@ public class QuickCaptureActivity extends Activity {
             tvTargetCardLabel.setVisibility(isCardPaymentCat ? View.VISIBLE : View.GONE);
             targetCardScroll.setVisibility(isCardPaymentCat ? View.VISIBLE : View.GONE);
         }
+        if (tvMethodLabel != null) {
+            tvMethodLabel.setText(isExpense
+                    ? (isCardPaymentCat ? "CUENTA DE ORIGEN (DE DÓNDE SALE)" : "MÉTODO DE PAGO")
+                    : "CUENTA DESTINO");
+        }
         targetCardChipRow.removeAllViews();
         if (isCardPaymentCat) {
             List<String> cards = getCreditCardOptions();
@@ -601,17 +645,32 @@ public class QuickCaptureActivity extends Activity {
                 if (i > 0) setLeftMargin(chip, 6);
                 chip.setOnClickListener(v -> {
                     selectedTargetCard = card;
+                    if (!isSaving && btnSave != null) {
+                        btnSave.setText("Guardar pago a " + selectedTargetCard);
+                    }
                     rebuildChips();
                 });
                 targetCardChipRow.addView(chip);
             }
+            if (!isSaving && btnSave != null && !TextUtils.isEmpty(selectedTargetCard)) {
+                btnSave.setText("Guardar pago a " + selectedTargetCard);
+            }
+            // Asegurar que la cuenta de origen sea líquida (default Nomina)
+            if (FinanceStore.isCreditCardMethod(selectedMethod, state)) {
+                selectedMethod = matchOption(getLiquidPaymentList(), "Nomina");
+            }
+        } else if (isExpense && !isSaving && btnSave != null) {
+            btnSave.setText("Guardar gasto");
         }
 
         methodChipRow.removeAllViews();
         View activeMethodView = null;
-        List<String> methods = new ArrayList<>(isExpense ? getPaymentList() : getIncomeDestList());
+        List<String> methods = new ArrayList<>(
+                isCardPaymentCat ? getLiquidPaymentList() : (isExpense ? getPaymentList() : getIncomeDestList()));
         if (!TextUtils.isEmpty(selectedMethod) && !containsNormalized(methods, selectedMethod)) {
-            methods.add(0, selectedMethod);
+            if (!isCardPaymentCat || !FinanceStore.isCreditCardMethod(selectedMethod, state)) {
+                methods.add(0, selectedMethod);
+            }
         }
         for (int i = 0; i < methods.size(); i++) {
             final String m = methods.get(i);
@@ -680,13 +739,21 @@ public class QuickCaptureActivity extends Activity {
             try {
                 JSONObject payload = new JSONObject();
                 if (isCardPayExpense) {
+                    String paymentDesc;
+                    if (TextUtils.isEmpty(rawNote)) {
+                        paymentDesc = "Pago de tarjetas de crédito propias · " + selectedTargetCard;
+                    } else if (normalizeKey(rawNote).contains(FinanceStore.normalizeCardKey(selectedTargetCard))) {
+                        paymentDesc = rawNote;
+                    } else {
+                        paymentDesc = rawNote + " (" + selectedTargetCard + ")";
+                    }
                     payload.put("action", "creditPayment");
                     payload.put("sheet", sheet);
                     payload.put("tarjeta", selectedTargetCard);
                     payload.put("origen", selectedMethod);
                     payload.put("monto", finalMonto);
                     payload.put("fecha", FinanceStore.todayIso());
-                    payload.put("descripcion", TextUtils.isEmpty(rawNote) ? ("Abono " + selectedTargetCard) : rawNote);
+                    payload.put("descripcion", paymentDesc);
                 } else if (isDirectCardAbono) {
                     payload.put("action", "creditPayment");
                     payload.put("sheet", sheet);
@@ -799,14 +866,32 @@ public class QuickCaptureActivity extends Activity {
                 new String[]{"Efectivo", "Nomina", "TC Banorte Clasic", "TC Amex", "Vales Despensa"});
     }
 
+    private List<String> getLiquidPaymentList() {
+        List<String> out = new ArrayList<>();
+        out.add("Nomina");
+        for (String m : getPaymentList()) {
+            if (!FinanceStore.isCreditCardMethod(m, state) && !containsNormalized(out, m)) {
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
     private List<String> getIncomeDestList() {
         JSONObject catObj = state.optJSONObject("catalogos");
-        List<String> list = new ArrayList<>(jsonArrayToList(catObj != null ? catObj.optJSONArray("destinosIngreso") : null,
-                new String[]{"Nomina", "Efectivo", "Cetes", "GBM", "Vales Despensa"}));
-        for (String card : getCreditCardOptions()) {
-            if (!containsNormalized(list, card)) list.add(card);
+        List<String> raw = jsonArrayToList(catObj != null ? catObj.optJSONArray("destinosIngreso") : null,
+                new String[]{"Nomina", "Efectivo", "Cetes", "GBM", "Vales Despensa"});
+        List<String> out = new ArrayList<>();
+        for (String m : raw) {
+            if (!FinanceStore.isCreditCardMethod(m, state) && !containsNormalized(out, m)) {
+                out.add(m);
+            }
         }
-        return list;
+        if (out.isEmpty()) {
+            out.add("Nomina");
+            out.add("Efectivo");
+        }
+        return out;
     }
 
     private List<String> getCreditCardOptions() {

@@ -688,8 +688,9 @@ function addExpense_(ss, payload) {
     sheet.getRange(targetRow1Based, 7).setNumberFormat('d/M/yyyy');
     sheet.getRange(targetRow1Based, 10).setNumberFormat(' $ #,##0.00 ');
 
-    // Actualizar fecha de última modificación en Liquidez si el método de pago es una cuenta líquida (B4:B8)
+    // Actualizar fecha de última modificación y saldo (si no usa fórmula) en Liquidez
     updateLiquidityDate_(sheet, metodoPago, fechaDate);
+    adjustLiquidityIfStatic_(sheet, metodoPago, -monto);
 
     // Asegurar que las fórmulas SUMIF de Presupuesto y Liquidez cubran targetRow1Based
     ensureSumIfCoverage_(sheet, targetRow1Based);
@@ -781,6 +782,7 @@ function addIncome_(ss, payload) {
     sheet.getRange(targetRow1Based, 5).setNumberFormat('d/M/yyyy');
 
     updateLiquidityDate_(sheet, destino, fechaDate);
+    adjustLiquidityIfStatic_(sheet, destino, monto);
     SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
@@ -1004,8 +1006,8 @@ function ensureSumIfCoverage_(sheet, writtenRow) {
     sheet.getRange(4, 15, 10, 1).setFormulas(presFormulas);
   }
 
-  // Revisar C4:C5 (Liquidez Nomina / Efectivo)
-  const liqFormulas = sheet.getRange(4, 3, 2, 1).getFormulas();
+  // Revisar C4:C8 (todas las cuentas de Liquidez: Nomina, Efectivo, Cetes, GBM, Vales)
+  const liqFormulas = sheet.getRange(4, 3, 5, 1).getFormulas();
   let liqChanged = false;
   for (let i = 0; i < liqFormulas.length; i++) {
     const f = liqFormulas[i][0];
@@ -1017,7 +1019,7 @@ function ensureSumIfCoverage_(sheet, writtenRow) {
     }
   }
   if (liqChanged) {
-    sheet.getRange(4, 3, 2, 1).setFormulas(liqFormulas);
+    sheet.getRange(4, 3, 5, 1).setFormulas(liqFormulas);
   }
 }
 
@@ -1041,11 +1043,31 @@ function expandExpenseRangeInLiquidity_(formula, minRow) {
   });
 }
 
+function adjustLiquidityIfStatic_(sheet, accountName, delta) {
+  if (!accountName || !delta) return;
+  const target = normalizeCardKey_(accountName);
+  if (!target) return;
+  const labels = sheet.getRange(4, 2, 5, 1).getDisplayValues();
+  const formulas = sheet.getRange(4, 3, 5, 1).getFormulas();
+  const values = sheet.getRange(4, 3, 5, 1).getValues();
+  for (let i = 0; i < labels.length; i++) {
+    const lblNorm = normalizeCardKey_(labels[i][0]);
+    if (lblNorm && lblNorm === target) {
+      if (!String(formulas[i][0] || '').trim()) {
+        const current = toNumber_(values[i][0]);
+        sheet.getRange(4 + i, 3).setValue(round2_(current + delta)).setNumberFormat(' $ #,##0.00 ');
+      }
+      break;
+    }
+  }
+}
+
 function updateLiquidityDate_(sheet, accountName, dateObj) {
   if (!accountName) return;
+  const target = normalizeCardKey_(accountName);
   const labels = sheet.getRange(4, 2, 5, 1).getDisplayValues();
   for (let i = 0; i < labels.length; i++) {
-    if (String(labels[i][0] || '').trim().toLowerCase() === accountName.toLowerCase()) {
+    if (normalizeCardKey_(labels[i][0]) === target) {
       const cell = sheet.getRange(4 + i, 4);
       cell.setValue(dateObj);
       cell.setNumberFormat('d/M/yyyy');
