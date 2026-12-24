@@ -11,11 +11,11 @@ import android.os.Build;
 import android.widget.RemoteViews;
 
 /**
- * Privacy / Quick 4x1 Home Screen Widget.
+ * Privacy / Quick 4x1 Home Screen Widget ("Norte" design system).
  * Displays ZERO monetary amounts — only the 3 key actions:
- *   1. - Gasto   -> QuickCaptureActivity (expense)
+ *   1. − Gasto   -> QuickCaptureActivity (expense)
  *   2. + Ingreso -> QuickCaptureActivity (income)
- *   3. 🔔 [N]    -> MainActivity straight to Notifications panel
+ *   3. Alertas   -> MainActivity straight to Notifications panel
  */
 public class QuickActionsWidgetProvider extends AppWidgetProvider {
 
@@ -33,7 +33,10 @@ public class QuickActionsWidgetProvider extends AppWidgetProvider {
     }
 
     private static void renderAll(Context context, AppWidgetManager mgr, int[] ids) {
+        NorteTheme theme = NorteTheme.of(context);
+        boolean dark = theme.dark;
         int pendingCount = FinanceStore.getPendingDetections(context).length();
+
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -42,14 +45,27 @@ public class QuickActionsWidgetProvider extends AppWidgetProvider {
         for (int id : ids) {
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_quick);
 
+            rv.setInt(R.id.quick_widget_root, "setBackgroundResource",
+                    dark ? R.drawable.widget_bg : R.drawable.widget_bg_light);
+
+            rv.setInt(R.id.btn_quick_expense, "setBackgroundResource",
+                    dark ? R.drawable.widget_btn_secondary : R.drawable.widget_btn_secondary_light);
+            rv.setTextColor(R.id.btn_quick_expense, theme.ink);
+
+            rv.setInt(R.id.btn_quick_income, "setBackgroundResource",
+                    dark ? R.drawable.widget_btn_pos_dark : R.drawable.widget_btn_pos_light);
+            rv.setTextColor(R.id.btn_quick_income, dark ? Color.parseColor("#070C17") : Color.WHITE);
+
             if (pendingCount > 0) {
-                rv.setInt(R.id.btn_quick_notifs, "setBackgroundResource", R.drawable.widget_pending_strip);
-                rv.setTextColor(R.id.btn_quick_notifs, Color.parseColor("#D1FAE5"));
-                rv.setTextViewText(R.id.btn_quick_notifs, "🔔 " + pendingCount);
+                rv.setInt(R.id.btn_quick_notifs, "setBackgroundResource",
+                        dark ? R.drawable.widget_pending_strip : R.drawable.widget_pending_strip_light);
+                rv.setTextColor(R.id.btn_quick_notifs, theme.accent);
+                rv.setTextViewText(R.id.btn_quick_notifs, "Alertas (" + pendingCount + ")");
             } else {
-                rv.setInt(R.id.btn_quick_notifs, "setBackgroundResource", R.drawable.widget_btn_secondary);
-                rv.setTextColor(R.id.btn_quick_notifs, Color.parseColor("#8B98A9"));
-                rv.setTextViewText(R.id.btn_quick_notifs, "🔔");
+                rv.setInt(R.id.btn_quick_notifs, "setBackgroundResource",
+                        dark ? R.drawable.widget_btn_secondary : R.drawable.widget_btn_secondary_light);
+                rv.setTextColor(R.id.btn_quick_notifs, theme.muted);
+                rv.setTextViewText(R.id.btn_quick_notifs, "Alertas");
             }
 
             Intent expIntent = new Intent(context, QuickCaptureActivity.class);

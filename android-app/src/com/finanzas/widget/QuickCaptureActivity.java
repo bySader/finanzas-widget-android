@@ -22,6 +22,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -56,6 +57,7 @@ public class QuickCaptureActivity extends Activity {
     private String amountBuffer = "";
     private String selectedCategory = "Comida";
     private String selectedMethod = "Efectivo";
+    private String selectedTargetCard = "";
     private String pendingDetectionId = "";
     private boolean isSaving = false;
 
@@ -68,6 +70,9 @@ public class QuickCaptureActivity extends Activity {
     private TextView tvCatLabel;
     private HorizontalScrollView catScroll;
     private LinearLayout catChipRow;
+    private TextView tvTargetCardLabel;
+    private HorizontalScrollView targetCardScroll;
+    private LinearLayout targetCardChipRow;
     private TextView tvMethodLabel;
     private HorizontalScrollView methodScroll;
     private LinearLayout methodChipRow;
@@ -145,6 +150,10 @@ public class QuickCaptureActivity extends Activity {
             selectedMethod = isExpense
                     ? (methods.contains("Efectivo") ? "Efectivo" : methods.get(0))
                     : (methods.contains("Nomina") ? "Nomina" : methods.get(0));
+        }
+        List<String> cards = getCreditCardOptions();
+        if (!cards.isEmpty() && (TextUtils.isEmpty(selectedTargetCard) || !containsNormalized(cards, selectedTargetCard))) {
+            selectedTargetCard = cards.get(0);
         }
     }
 
@@ -244,18 +253,30 @@ public class QuickCaptureActivity extends Activity {
         topRow.addView(btnClose);
         sheetCard.addView(topRow);
 
+        // Wrap scrollable middle/inner content so S23 FE font zoom never clips keypad or Save button
+        ScrollView sheetScroll = new ScrollView(this);
+        sheetScroll.setVerticalScrollBarEnabled(false);
+        sheetScroll.setFillViewport(false);
+        sheetScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout scrollBody = new LinearLayout(this);
+        scrollBody.setOrientation(LinearLayout.VERTICAL);
+        sheetScroll.addView(scrollBody);
+        sheetCard.addView(sheetScroll);
+
         // 3. Hero Amount Display
-        tvAmount = makeText("$0.00", 38, theme.ink, true);
+        tvAmount = makeText("$0.00", 36, theme.ink, true);
         NorteTheme.applyTabular(tvAmount);
+        applyAutoShrinkSingleLine(tvAmount, 22, 36);
         tvAmount.setGravity(Gravity.CENTER);
-        tvAmount.setPadding(0, dp(16), 0, dp(2));
-        sheetCard.addView(tvAmount);
+        tvAmount.setPadding(0, dp(14), 0, dp(2));
+        scrollBody.addView(tvAmount);
 
         String sheetName = state.optString("activeSheet", "Datos");
         tvSheetTag = makeText(sheetName + " · Hoy", 12, theme.muted, false);
         tvSheetTag.setGravity(Gravity.CENTER);
         tvSheetTag.setPadding(0, 0, 0, dp(10));
-        sheetCard.addView(tvSheetTag);
+        scrollBody.addView(tvSheetTag);
 
         // 3b. 1-tap suggestion banner when a bank notification is waiting
         pendingBanner = new LinearLayout(this);
@@ -272,31 +293,45 @@ public class QuickCaptureActivity extends Activity {
         pbLp.bottomMargin = dp(10);
         pendingBanner.setLayoutParams(pbLp);
         pendingBanner.setVisibility(View.GONE);
-        sheetCard.addView(pendingBanner);
+        scrollBody.addView(pendingBanner);
 
         // 4. Category chip selector (for Expense)
         tvCatLabel = makeMonoLabel("CATEGORÍA");
         tvCatLabel.setPadding(0, 0, 0, dp(6));
-        sheetCard.addView(tvCatLabel);
+        scrollBody.addView(tvCatLabel);
 
         catScroll = new HorizontalScrollView(this);
         catScroll.setHorizontalScrollBarEnabled(false);
         catChipRow = new LinearLayout(this);
         catChipRow.setOrientation(LinearLayout.HORIZONTAL);
         catScroll.addView(catChipRow);
-        sheetCard.addView(catScroll);
+        scrollBody.addView(catScroll);
+
+        // 4b. Target Credit Card selector (only visible when category is "Tarjetas de Credito")
+        tvTargetCardLabel = makeMonoLabel("TARJETA A ABONAR");
+        tvTargetCardLabel.setPadding(0, dp(10), 0, dp(6));
+        tvTargetCardLabel.setVisibility(View.GONE);
+        scrollBody.addView(tvTargetCardLabel);
+
+        targetCardScroll = new HorizontalScrollView(this);
+        targetCardScroll.setHorizontalScrollBarEnabled(false);
+        targetCardChipRow = new LinearLayout(this);
+        targetCardChipRow.setOrientation(LinearLayout.HORIZONTAL);
+        targetCardScroll.addView(targetCardChipRow);
+        targetCardScroll.setVisibility(View.GONE);
+        scrollBody.addView(targetCardScroll);
 
         // 5. Payment Method / Destination chip selector
         tvMethodLabel = makeMonoLabel("MÉTODO DE PAGO");
         tvMethodLabel.setPadding(0, dp(10), 0, dp(6));
-        sheetCard.addView(tvMethodLabel);
+        scrollBody.addView(tvMethodLabel);
 
         methodScroll = new HorizontalScrollView(this);
         methodScroll.setHorizontalScrollBarEnabled(false);
         methodChipRow = new LinearLayout(this);
         methodChipRow.setOrientation(LinearLayout.HORIZONTAL);
         methodScroll.addView(methodChipRow);
-        sheetCard.addView(methodScroll);
+        scrollBody.addView(methodScroll);
 
         // 6. Optional minimalist pill note input
         etNote = new EditText(this);
@@ -317,10 +352,10 @@ public class QuickCaptureActivity extends Activity {
         noteLp.topMargin = dp(12);
         noteLp.bottomMargin = dp(10);
         etNote.setLayoutParams(noteLp);
-        sheetCard.addView(etNote);
+        scrollBody.addView(etNote);
 
         // 7. Minimalist built-in Numeric Keypad
-        sheetCard.addView(buildNumericKeypad());
+        scrollBody.addView(buildNumericKeypad());
 
         // 8. Save Action Button
         btnSave = makeText("Guardar gasto", 15, Color.WHITE, true);
@@ -330,7 +365,7 @@ public class QuickCaptureActivity extends Activity {
         saveLp.topMargin = dp(12);
         btnSave.setLayoutParams(saveLp);
         btnSave.setOnClickListener(v -> submitQuickMovement());
-        sheetCard.addView(btnSave);
+        scrollBody.addView(btnSave);
 
         backdrop.addView(sheetCard);
         return backdrop;
@@ -548,6 +583,30 @@ public class QuickCaptureActivity extends Activity {
             }
         }
 
+        boolean isCardPaymentCat = isExpense && isCreditCardCategory(selectedCategory);
+        if (tvTargetCardLabel != null && targetCardScroll != null) {
+            tvTargetCardLabel.setVisibility(isCardPaymentCat ? View.VISIBLE : View.GONE);
+            targetCardScroll.setVisibility(isCardPaymentCat ? View.VISIBLE : View.GONE);
+        }
+        targetCardChipRow.removeAllViews();
+        if (isCardPaymentCat) {
+            List<String> cards = getCreditCardOptions();
+            if (!cards.isEmpty() && (TextUtils.isEmpty(selectedTargetCard) || !containsNormalized(cards, selectedTargetCard))) {
+                selectedTargetCard = cards.get(0);
+            }
+            for (int i = 0; i < cards.size(); i++) {
+                final String card = cards.get(i);
+                boolean active = normalizeKey(card).equals(normalizeKey(selectedTargetCard));
+                TextView chip = makeChip(card, active, false);
+                if (i > 0) setLeftMargin(chip, 6);
+                chip.setOnClickListener(v -> {
+                    selectedTargetCard = card;
+                    rebuildChips();
+                });
+                targetCardChipRow.addView(chip);
+            }
+        }
+
         methodChipRow.removeAllViews();
         View activeMethodView = null;
         List<String> methods = new ArrayList<>(isExpense ? getPaymentList() : getIncomeDestList());
@@ -575,6 +634,11 @@ public class QuickCaptureActivity extends Activity {
         if (targetMethod != null && methodScroll != null) {
             methodScroll.post(() -> methodScroll.smoothScrollTo(Math.max(0, targetMethod.getLeft() - dp(16)), 0));
         }
+    }
+
+    private boolean isCreditCardCategory(String cat) {
+        String k = normalizeKey(cat);
+        return k.contains("tarjeta") || k.contains("credito");
     }
 
     private boolean containsNormalized(List<String> list, String target) {
@@ -608,20 +672,42 @@ public class QuickCaptureActivity extends Activity {
                 : rawNote;
         final double finalMonto = monto;
 
+        final boolean isCardPayExpense = isExpense && isCreditCardCategory(selectedCategory) && !TextUtils.isEmpty(selectedTargetCard);
+        final boolean isDirectCardAbono = !isExpense && FinanceStore.isCreditCardMethod(selectedMethod, state);
+        final boolean isCardPurchase = isExpense && !isCardPayExpense && FinanceStore.isCreditCardMethod(selectedMethod, state);
+
         executor.execute(() -> {
             try {
                 JSONObject payload = new JSONObject();
-                payload.put("action", isExpense ? "addExpense" : "addIncome");
-                payload.put("sheet", sheet);
-                payload.put("monto", finalMonto);
-                payload.put("fecha", FinanceStore.todayIso());
-                if (isExpense) {
-                    payload.put("categoria", selectedCategory);
+                if (isCardPayExpense) {
+                    payload.put("action", "creditPayment");
+                    payload.put("sheet", sheet);
+                    payload.put("tarjeta", selectedTargetCard);
+                    payload.put("origen", selectedMethod);
+                    payload.put("monto", finalMonto);
+                    payload.put("fecha", FinanceStore.todayIso());
+                    payload.put("descripcion", TextUtils.isEmpty(rawNote) ? ("Abono " + selectedTargetCard) : rawNote);
+                } else if (isDirectCardAbono) {
+                    payload.put("action", "creditPayment");
+                    payload.put("sheet", sheet);
+                    payload.put("tarjeta", selectedMethod);
+                    payload.put("origen", "directo");
+                    payload.put("monto", finalMonto);
+                    payload.put("fecha", FinanceStore.todayIso());
                     payload.put("descripcion", desc);
-                    payload.put("metodoPago", selectedMethod);
                 } else {
-                    payload.put("concepto", desc);
-                    payload.put("destino", selectedMethod);
+                    payload.put("action", isExpense ? "addExpense" : "addIncome");
+                    payload.put("sheet", sheet);
+                    payload.put("monto", finalMonto);
+                    payload.put("fecha", FinanceStore.todayIso());
+                    if (isExpense) {
+                        payload.put("categoria", selectedCategory);
+                        payload.put("descripcion", desc);
+                        payload.put("metodoPago", selectedMethod);
+                    } else {
+                        payload.put("concepto", desc);
+                        payload.put("destino", selectedMethod);
+                    }
                 }
 
                 final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
@@ -633,8 +719,17 @@ public class QuickCaptureActivity extends Activity {
                         if (!TextUtils.isEmpty(pendingDetectionId)) {
                             FinanceStore.removePendingDetection(getApplicationContext(), pendingDetectionId);
                         }
-                        String label = (isExpense ? "Gasto " : "Ingreso ")
-                                + FinanceStore.formatMxn(finalMonto) + " guardado ✓";
+                        String label;
+                        if (isCardPayExpense) {
+                            label = "Abono " + FinanceStore.formatMxn(finalMonto) + " a " + selectedTargetCard + " ✓";
+                        } else if (isDirectCardAbono) {
+                            label = "Abono directo " + FinanceStore.formatMxn(finalMonto) + " a " + selectedMethod + " ✓";
+                        } else if (isCardPurchase) {
+                            label = "Compra " + FinanceStore.formatMxn(finalMonto) + " · Crédito actualizado ✓";
+                        } else {
+                            label = (isExpense ? "Gasto " : "Ingreso ")
+                                    + FinanceStore.formatMxn(finalMonto) + " guardado ✓";
+                        }
                         Toast.makeText(QuickCaptureActivity.this, label, Toast.LENGTH_SHORT).show();
                         setResult(RESULT_OK);
                         animateOutAndFinish();
@@ -706,8 +801,31 @@ public class QuickCaptureActivity extends Activity {
 
     private List<String> getIncomeDestList() {
         JSONObject catObj = state.optJSONObject("catalogos");
-        return jsonArrayToList(catObj != null ? catObj.optJSONArray("destinosIngreso") : null,
-                new String[]{"Nomina", "Efectivo", "Cetes", "GBM", "Vales Despensa"});
+        List<String> list = new ArrayList<>(jsonArrayToList(catObj != null ? catObj.optJSONArray("destinosIngreso") : null,
+                new String[]{"Nomina", "Efectivo", "Cetes", "GBM", "Vales Despensa"}));
+        for (String card : getCreditCardOptions()) {
+            if (!containsNormalized(list, card)) list.add(card);
+        }
+        return list;
+    }
+
+    private List<String> getCreditCardOptions() {
+        List<String> cards = FinanceStore.getCreditCardNames(state);
+        if (!cards.isEmpty()) return cards;
+        List<String> fb = new ArrayList<>();
+        fb.add("Banorte Clásica");
+        fb.add("Banorte Gold");
+        fb.add("AMEX");
+        fb.add("Liverpool TC");
+        return fb;
+    }
+
+    private void applyAutoShrinkSingleLine(TextView tv, int minSp, int maxSp) {
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            tv.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
+        }
     }
 
     private List<String> jsonArrayToList(JSONArray arr, String[] fallback) {

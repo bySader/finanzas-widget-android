@@ -189,27 +189,23 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        // 1. Norte Top Header
+        // 1. Norte Top Header (2 clean sub-rows for 360dp Samsung Galaxy S23 FE)
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(12), dp(12), dp(8));
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(16), dp(12), dp(16), dp(8));
 
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        titleCol.addView(makeText("Mis Finanzas", 22, theme.ink, true));
-        tvSubtitle = makeText("Sincronizado", 12, theme.muted, false);
-        titleCol.addView(tvSubtitle);
-        header.addView(titleCol);
+        // Header Row 1: Title + 3 compact circular 40x40dp buttons
+        LinearLayout headerRow1 = new LinearLayout(this);
+        headerRow1.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow1.setGravity(Gravity.CENTER_VERTICAL);
 
-        btnSheetPicker = makePill("Mes ▾", theme.surface, theme.ink, theme.line);
-        btnSheetPicker.setOnClickListener(v -> showSheetPickerDialog());
-        header.addView(btnSheetPicker);
+        TextView tvAppTitle = makeText("Mis Finanzas", 21, theme.ink, true);
+        applyAutoShrinkSingleLine(tvAppTitle, 15, 21);
+        tvAppTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        headerRow1.addView(tvAppTitle);
 
-        // Circular 44x44dp Bell button with amber indicator dot (.has-dot)
         FrameLayout btnBell = makeCircleIconBtn(R.drawable.ic_norte_bell, theme.ink);
-        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         bellLp.leftMargin = dp(6);
         btnBell.setLayoutParams(bellLp);
         bellDot = new View(this);
@@ -218,36 +214,63 @@ public class MainActivity extends Activity {
         dotBg.setColor(theme.accent);
         dotBg.setStroke(dp(2), theme.surface);
         bellDot.setBackground(dotBg);
-        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(10), dp(10));
+        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(9), dp(9));
         dotLp.gravity = Gravity.TOP | Gravity.END;
-        dotLp.topMargin = dp(8);
-        dotLp.rightMargin = dp(8);
+        dotLp.topMargin = dp(7);
+        dotLp.rightMargin = dp(7);
         bellDot.setLayoutParams(dotLp);
         bellDot.setVisibility(View.GONE);
         btnBell.addView(bellDot);
         btnBell.setOnClickListener(v -> showNotificationsPanelDialog());
-        header.addView(btnBell);
+        headerRow1.addView(btnBell);
 
-        // Circular 44x44dp Theme toggle button (sun / moon)
         int themeIcon = theme.dark ? R.drawable.ic_norte_sun : R.drawable.ic_norte_moon;
         FrameLayout btnTheme = makeCircleIconBtn(themeIcon, theme.ink);
-        LinearLayout.LayoutParams themeLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        themeLp.leftMargin = dp(4);
+        LinearLayout.LayoutParams themeLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        themeLp.leftMargin = dp(6);
         btnTheme.setLayoutParams(themeLp);
         btnTheme.setOnClickListener(v -> {
             FinanceStore.setThemeMode(this, theme.dark ? "light" : "dark");
+            FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
             recreate();
         });
-        header.addView(btnTheme);
+        headerRow1.addView(btnTheme);
 
-        // Circular 44x44dp Settings button
         FrameLayout btnSettings = makeCircleIconBtn(R.drawable.ic_norte_settings, theme.ink);
-        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        setLp.leftMargin = dp(4);
+        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        setLp.leftMargin = dp(6);
         btnSettings.setLayoutParams(setLp);
         btnSettings.setOnClickListener(v -> showConfigDialog());
-        header.addView(btnSettings);
+        headerRow1.addView(btnSettings);
 
+        header.addView(headerRow1);
+
+        // Header Row 2: Month picker pill + right-aligned sync subtitle
+        LinearLayout headerRow2 = new LinearLayout(this);
+        headerRow2.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hr2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hr2Lp.topMargin = dp(8);
+        headerRow2.setLayoutParams(hr2Lp);
+
+        btnSheetPicker = makePill("Mes ▾", theme.surface, theme.ink, theme.line);
+        btnSheetPicker.setSingleLine(true);
+        btnSheetPicker.setEllipsize(TextUtils.TruncateAt.END);
+        btnSheetPicker.setMaxWidth(dp(190));
+        btnSheetPicker.setOnClickListener(v -> showSheetPickerDialog());
+        headerRow2.addView(btnSheetPicker);
+
+        tvSubtitle = makeText("Sincronizado", 11.5f, theme.muted, false);
+        tvSubtitle.setSingleLine(true);
+        tvSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        tvSubtitle.setGravity(Gravity.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        subLp.leftMargin = dp(10);
+        tvSubtitle.setLayoutParams(subLp);
+        headerRow2.addView(tvSubtitle);
+
+        header.addView(headerRow2);
         root.addView(header);
 
         // 1b. Minimalist Pull-to-Refresh Indicator
@@ -291,7 +314,7 @@ public class MainActivity extends Activity {
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackgroundColor(theme.surface);
-        navBar.setPadding(dp(8), dp(8), dp(8), dp(12));
+        navBar.setPadding(dp(6), dp(8), dp(6), dp(14));
 
         navBar.addView(makeNavItem(0, "Resumen", R.drawable.ic_norte_home));
         navBar.addView(makeNavItem(1, "Créditos", R.drawable.ic_norte_card));
@@ -366,13 +389,15 @@ public class MainActivity extends Activity {
         eyeBtn.addView(ivEyeIcon);
         eyeBtn.setOnClickListener(v -> {
             FinanceStore.setBalanceHidden(this, !FinanceStore.isBalanceHidden(this));
+            FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
             renderHeroAndAccounts();
         });
         heroTop.addView(eyeBtn);
         hero.addView(heroTop);
 
-        tvHeroBalance = makeText("$0.00", 33, theme.heroFg, true);
+        tvHeroBalance = makeText("$0.00", 32, theme.heroFg, true);
         NorteTheme.applyTabular(tvHeroBalance);
+        applyAutoShrinkSingleLine(tvHeroBalance, 20, 32);
         tvHeroBalance.setPadding(0, dp(2), 0, dp(6));
         hero.addView(tvHeroBalance);
 
@@ -470,11 +495,13 @@ public class MainActivity extends Activity {
         LinearLayout mTop = new LinearLayout(this);
         mTop.setOrientation(LinearLayout.HORIZONTAL);
         mTop.setGravity(Gravity.BOTTOM);
-        tvMonthSpent = makeText("$0", 23, theme.ink, true);
+        tvMonthSpent = makeText("$0", 22, theme.ink, true);
         NorteTheme.applyTabular(tvMonthSpent);
+        applyAutoShrinkSingleLine(tvMonthSpent, 15, 22);
         tvMonthSpent.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvMonthOf = makeText("de $0", 12, theme.muted, false);
         NorteTheme.applyTabular(tvMonthOf);
+        tvMonthOf.setSingleLine(true);
         mTop.addView(tvMonthSpent);
         mTop.addView(tvMonthOf);
         monthCard.addView(mTop);
@@ -556,8 +583,9 @@ public class MainActivity extends Activity {
         setTopMargin(hero, 8);
 
         hero.addView(makeText("Pago para no generar intereses", 12.5f, theme.heroMuted, false));
-        tvCredNoInteres = makeText("$0.00", 30, theme.heroFg, true);
+        tvCredNoInteres = makeText("$0.00", 29, theme.heroFg, true);
         NorteTheme.applyTabular(tvCredNoInteres);
+        applyAutoShrinkSingleLine(tvCredNoInteres, 18, 29);
         tvCredNoInteres.setPadding(0, dp(4), 0, dp(4));
         hero.addView(tvCredNoInteres);
 
@@ -612,8 +640,9 @@ public class MainActivity extends Activity {
         setTopMargin(sumCard, 12);
         tvSumCardLabel = makeMonoLabel("TOTAL DE GASTOS DEL MES");
         sumCard.addView(tvSumCardLabel);
-        tvSumCardBig = makeText("$0.00", 28, theme.ink, true);
+        tvSumCardBig = makeText("$0.00", 27, theme.ink, true);
         NorteTheme.applyTabular(tvSumCardBig);
+        applyAutoShrinkSingleLine(tvSumCardBig, 18, 27);
         tvSumCardBig.setPadding(0, dp(3), 0, dp(3));
         sumCard.addView(tvSumCardBig);
         tvSumCardDelta = makeText("", 12, theme.muted, false);
@@ -736,6 +765,7 @@ public class MainActivity extends Activity {
         miniG.addView(makeDotLabel("Gastos", theme.ink));
         tvMiniGastos = makeText("$0.00", 16, theme.ink, true);
         NorteTheme.applyTabular(tvMiniGastos);
+        applyAutoShrinkSingleLine(tvMiniGastos, 12, 16);
         tvMiniGastos.setPadding(0, dp(2), 0, 0);
         miniG.addView(tvMiniGastos);
 
@@ -747,6 +777,7 @@ public class MainActivity extends Activity {
         miniI.addView(makeDotLabel("Ingresos", theme.positive));
         tvMiniIngresos = makeText("$0.00", 16, theme.positive, true);
         NorteTheme.applyTabular(tvMiniIngresos);
+        applyAutoShrinkSingleLine(tvMiniIngresos, 12, 16);
         tvMiniIngresos.setPadding(0, dp(2), 0, 0);
         miniI.addView(tvMiniIngresos);
 
@@ -772,7 +803,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             boolean sel = (i == idx);
             GradientDrawable pill = new GradientDrawable();
-            pill.setCornerRadius(dp(16));
+            pill.setCornerRadius(dp(14));
             pill.setColor(sel ? theme.primarySoft : Color.TRANSPARENT);
             navPillBgs[i].setBackground(pill);
             navIcons[i].setColorFilter(sel ? theme.primary : theme.muted);
@@ -1279,7 +1310,7 @@ public class MainActivity extends Activity {
         }
 
         for (int i = 0; i < tarjetas.length(); i++) {
-            JSONObject t = tarjetas.optJSONObject(i);
+            final JSONObject t = tarjetas.optJSONObject(i);
             if (t == null) continue;
 
             LinearLayout card = makeCard(theme.surface, theme.line, 20);
@@ -1300,52 +1331,229 @@ public class MainActivity extends Activity {
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
             TextView nameTv = makeText(nombre, 15, theme.ink, true);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
             nameTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             top.addView(nameTv);
 
-            String badgeTxt = dPago == 0 ? "Paga hoy" : (dPago == 1 ? "Mañana" : ("Pago en " + dPago + "d"));
+            String badgeTxt = dPago == 0 ? "Paga hoy" : (dPago == 1 ? "Mañana" : (dPago + "d"));
             int badgeCol = (sFecha > 0 && dPago <= 5) ? theme.negative
                     : ((sFecha > 0 && dPago <= 10) ? theme.accent : theme.muted);
             int badgeBgCol = (sFecha > 0 && dPago <= 5) ? theme.negativeSoft
                     : ((sFecha > 0 && dPago <= 10) ? theme.accentSoft : theme.surface2);
             TextView badge = makeText(badgeTxt, 11, badgeCol, true);
             NorteTheme.applyTabular(badge);
-            badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+            badge.setSingleLine(true);
+            badge.setPadding(dp(9), dp(4), dp(9), dp(4));
             GradientDrawable bBg = new GradientDrawable();
             bBg.setCornerRadius(dp(999));
             bBg.setColor(badgeBgCol);
             badge.setBackground(bBg);
             top.addView(badge);
+
+            TextView btnAbonar = makePill("Abonar +", theme.primarySoft, theme.primary, theme.alphaColor(theme.primary, 90));
+            btnAbonar.setSingleLine(true);
+            setLeftMargin(btnAbonar, 6);
+            btnAbonar.setOnClickListener(v -> showCreditPaymentDialog(t));
+            top.addView(btnAbonar);
             card.addView(top);
 
+            // 2-column grid: Disponible | Saldo final
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.HORIZONTAL);
+            setTopMargin(grid, 10);
+
+            LinearLayout colDisp = makeCard(theme.surface2, Color.TRANSPARENT, 14);
+            colDisp.setPadding(dp(11), dp(9), dp(11), dp(9));
+            colDisp.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            colDisp.addView(makeMonoLabel("DISPONIBLE"));
+            TextView tvDisp = makeText(FinanceStore.formatMxn(sDisp), 15, theme.positive, true);
+            NorteTheme.applyTabular(tvDisp);
+            applyAutoShrinkSingleLine(tvDisp, 11, 15);
+            tvDisp.setPadding(0, dp(2), 0, 0);
+            colDisp.addView(tvDisp);
+
+            LinearLayout colFinal = makeCard(theme.surface2, Color.TRANSPARENT, 14);
+            colFinal.setPadding(dp(11), dp(9), dp(11), dp(9));
+            LinearLayout.LayoutParams cfLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cfLp.leftMargin = dp(8);
+            colFinal.setLayoutParams(cfLp);
+            colFinal.addView(makeMonoLabel("SALDO FINAL"));
+            TextView tvFinal = makeText(FinanceStore.formatMxn(sTotal), 15, theme.ink, true);
+            NorteTheme.applyTabular(tvFinal);
+            applyAutoShrinkSingleLine(tvFinal, 11, 15);
+            tvFinal.setPadding(0, dp(2), 0, 0);
+            colFinal.addView(tvFinal);
+
+            grid.addView(colDisp);
+            grid.addView(colFinal);
+            card.addView(grid);
+
             TextView dueLabel = makeText("No generar intereses: " + FinanceStore.formatMxn(sFecha),
-                    13.5f, sFecha > 0 ? theme.ink : theme.positive, true);
+                    12.5f, sFecha > 0 ? theme.ink : theme.positive, true);
             NorteTheme.applyTabular(dueLabel);
-            dueLabel.setPadding(0, dp(6), 0, dp(2));
+            dueLabel.setSingleLine(true);
+            dueLabel.setEllipsize(TextUtils.TruncateAt.END);
+            dueLabel.setPadding(0, dp(9), 0, dp(2));
             card.addView(dueLabel);
 
-            card.addView(makeText("Corte: " + fCorte + " · Pago: " + fPago, 12, theme.muted, false));
+            TextView datesTv = makeText("Corte: " + fCorte + " · Pago: " + fPago + " · Línea: " + FinanceStore.formatMxn(tLinea),
+                    11.5f, theme.muted, false);
+            datesTv.setSingleLine(true);
+            datesTv.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(datesTv);
 
             int tcColor = tUso >= 70 ? theme.negative : (tUso >= 40 ? theme.accent : theme.primary);
             ProgressBar tBar = makeBar(tcColor, 6);
-            setTopMargin(tBar, 10);
+            setTopMargin(tBar, 9);
             setBarProgress(tBar, (int) Math.round(Math.min(100, Math.max(0, tUso))), tcColor);
             card.addView(tBar);
-
-            TextView detTv = makeText("Deuda: " + FinanceStore.formatMxn(sTotal)
-                    + " · Disp.: " + FinanceStore.formatMxn(sDisp)
-                    + " · Línea: " + FinanceStore.formatMxn(tLinea), 11.5f, theme.muted, false);
-            NorteTheme.applyTabular(detTv);
-            detTv.setPadding(0, dp(6), 0, 0);
-            card.addView(detTv);
 
             if (sFuturo != 0) {
                 TextView fut = makeText("Saldo futuro: " + FinanceStore.formatMxn(sFuturo), 11, theme.muted, false);
                 NorteTheme.applyTabular(fut);
+                fut.setPadding(0, dp(5), 0, 0);
                 card.addView(fut);
             }
             creditCardsContainer.addView(card);
         }
+    }
+
+    private void showCreditPaymentDialog(final JSONObject tarjeta) {
+        final String nombre = tarjeta.optString("nombre", "Tarjeta");
+        final double sDisp = tarjeta.optDouble("saldoDisponible", 0);
+        final double sTotal = tarjeta.optDouble("saldoTotal", 0);
+        final double sFecha = tarjeta.optDouble("saldoFecha", 0);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(14), dp(20), dp(8));
+        sv.addView(box);
+
+        TextView summary = makeText(
+                "Disponible: " + FinanceStore.formatMxn(sDisp)
+                        + "\nSaldo final: " + FinanceStore.formatMxn(sTotal)
+                        + "\nNo intereses: " + FinanceStore.formatMxn(sFecha),
+                12.5f, theme.ink2, false);
+        NorteTheme.applyTabular(summary);
+        box.addView(summary);
+
+        final EditText etMonto = new EditText(this);
+        etMonto.setHint("Monto del abono o pago");
+        etMonto.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        if (sFecha > 0) etMonto.setText(String.format(Locale.US, "%.2f", sFecha));
+        box.addView(etMonto);
+
+        // Quick amount chips
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickRow.setPadding(0, dp(6), 0, dp(6));
+        if (sFecha > 0) {
+            TextView qNoInt = makePill("No int. " + FinanceStore.formatMxn(sFecha), theme.primarySoft, theme.primary, Color.TRANSPARENT);
+            qNoInt.setOnClickListener(v -> etMonto.setText(String.format(Locale.US, "%.2f", sFecha)));
+            quickRow.addView(qNoInt);
+        }
+        if (sTotal > 0) {
+            TextView qTot = makePill("Total " + FinanceStore.formatMxn(sTotal), theme.surface2, theme.ink, theme.line);
+            if (quickRow.getChildCount() > 0) setLeftMargin(qTot, 6);
+            qTot.setOnClickListener(v -> etMonto.setText(String.format(Locale.US, "%.2f", sTotal)));
+            quickRow.addView(qTot);
+        }
+        if (quickRow.getChildCount() > 0) {
+            HorizontalScrollView qScroll = new HorizontalScrollView(this);
+            qScroll.setHorizontalScrollBarEnabled(false);
+            qScroll.addView(quickRow);
+            box.addView(qScroll);
+        }
+
+        TextView origLbl = makeText("\nOrigen del abono:", 12.5f, theme.ink, true);
+        box.addView(origLbl);
+
+        final String[] origenKeys = new String[]{"Nomina", "Efectivo", "directo"};
+        final String[] origenLabels = new String[]{"Nómina", "Efectivo", "Solo abono"};
+        final String[] selectedOrigen = new String[]{"Nomina"};
+        final TextView[] origBtns = new TextView[3];
+
+        LinearLayout origRow = new LinearLayout(this);
+        origRow.setOrientation(LinearLayout.HORIZONTAL);
+        origRow.setPadding(0, dp(6), 0, dp(4));
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            boolean sel = (i == 0);
+            TextView tv = makePill(origenLabels[i],
+                    sel ? theme.primarySoft : theme.surface2,
+                    sel ? theme.primary : theme.muted,
+                    sel ? theme.alphaColor(theme.primary, 90) : theme.line);
+            if (i > 0) setLeftMargin(tv, 6);
+            tv.setOnClickListener(v -> {
+                selectedOrigen[0] = origenKeys[idx];
+                for (int j = 0; j < 3; j++) {
+                    boolean active = (j == idx);
+                    GradientDrawable gd = new GradientDrawable();
+                    gd.setCornerRadius(dp(999));
+                    gd.setColor(active ? theme.primarySoft : theme.surface2);
+                    gd.setStroke(dp(1), active ? theme.alphaColor(theme.primary, 90) : theme.line);
+                    origBtns[j].setBackground(gd);
+                    origBtns[j].setTextColor(active ? theme.primary : theme.muted);
+                }
+            });
+            origBtns[i] = tv;
+            origRow.addView(tv);
+        }
+        HorizontalScrollView oScroll = new HorizontalScrollView(this);
+        oScroll.setHorizontalScrollBarEnabled(false);
+        oScroll.addView(origRow);
+        box.addView(oScroll);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Abonar a " + nombre)
+                .setView(sv)
+                .setPositiveButton("Aplicar abono", (d, w) -> {
+                    double val = parseSafeDouble(etMonto.getText().toString());
+                    if (val <= 0) {
+                        Toast.makeText(this, "Monto inválido", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    sendCreditPayment(nombre, val, selectedOrigen[0]);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void sendCreditPayment(final String tarjeta, final double monto, final String origen) {
+        final String sheet = currentState != null ? currentState.optString("activeSheet", "Datos") : "Datos";
+        tvSubtitle.setText("Aplicando abono...");
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", "creditPayment");
+                payload.put("sheet", sheet);
+                payload.put("tarjeta", tarjeta);
+                payload.put("monto", monto);
+                payload.put("origen", origen);
+                payload.put("fecha", FinanceStore.todayIso());
+                payload.put("descripcion", "Abono " + tarjeta);
+                final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
+                mainHandler.post(() -> {
+                    if (res.optBoolean("ok", false)) {
+                        currentState = res;
+                        renderState();
+                        String msg = res.optString("message", "Abono aplicado a " + tarjeta + " ✓");
+                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                    } else {
+                        renderState();
+                        Toast.makeText(MainActivity.this, res.optString("error", "Error al abonar"), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (final Exception e) {
+                mainHandler.post(() -> {
+                    renderState();
+                    Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
     }
 
     private void renderChartsTab(JSONObject pres) {
@@ -1941,6 +2149,7 @@ public class MainActivity extends Activity {
                     String token = etToken.getText().toString().trim();
                     FinanceStore.saveConfig(this, url, token, "auto");
                     if (!prevMode.equals(currentMode[0])) {
+                        FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
                         recreate();
                     } else if (url.isEmpty()) {
                         FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
@@ -2237,7 +2446,7 @@ public class MainActivity extends Activity {
         col.setOnClickListener(v -> switchTab(idx));
 
         FrameLayout pillHost = new FrameLayout(this);
-        pillHost.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(30)));
+        pillHost.setLayoutParams(new LinearLayout.LayoutParams(dp(50), dp(28)));
         View pillBg = new View(this);
         pillBg.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2245,18 +2454,31 @@ public class MainActivity extends Activity {
 
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
-        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
         pillHost.addView(iv);
         col.addView(pillHost);
 
         TextView lbl = makeText(label, 10.5f, theme.muted, false);
-        lbl.setPadding(0, dp(3), 0, 0);
+        lbl.setGravity(Gravity.CENTER);
+        lbl.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        lbl.setPadding(dp(2), dp(3), dp(2), 0);
+        applyAutoShrinkSingleLine(lbl, 8, 11);
         col.addView(lbl);
 
         navPillBgs[idx] = pillBg;
         navIcons[idx] = iv;
         navLabels[idx] = lbl;
         return col;
+    }
+
+    private void applyAutoShrinkSingleLine(TextView tv, int minSp, int maxSp) {
+        tv.setSingleLine(true);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            tv.setAutoSizeTextTypeUniformWithConfiguration(minSp, maxSp, 1, TypedValue.COMPLEX_UNIT_SP);
+        }
     }
 
     private LinearLayout makeSectionHeader(String title, String actionText, View.OnClickListener onAction) {

@@ -100,6 +100,9 @@ function handleAction_(payload) {
     if (action === 'updateInvestment') {
       return updateInvestmentBalance_(ss, payload);
     }
+    if (action === 'creditPayment') {
+      return payCreditCard_(ss, payload);
+    }
 
     return { ok: false, error: 'Acción no reconocida: ' + action };
   } catch (err) {
@@ -356,6 +359,7 @@ function buildSummary_(ss, requestedSheetName) {
 
   return {
     ok: true,
+    creditEngineVersion: 2,
     spreadsheetTitle: ss.getName(),
     activeSheet: sheetName,
     sheets: monthlySheets,
@@ -690,14 +694,31 @@ function addExpense_(ss, payload) {
     // Asegurar que las fórmulas SUMIF de Presupuesto y Liquidez cubran targetRow1Based
     ensureSumIfCoverage_(sheet, targetRow1Based);
 
+    // Actualizar automáticamente pestaña Creditos (compra con TC o abono/pago a TC)
+    let creditMsg = '';
+    const matchedPayCard = matchCreditCardName_(metodoPago, getCreditCardNames_(ss));
+    if (matchedPayCard) {
+      if (applyCreditCardDelta_(ss, matchedPayCard, monto)) {
+        creditMsg = ' · Crédito actualizado (' + matchedPayCard + ')';
+      }
+    } else {
+      const catNorm = normalizeCardKey_(categoria);
+      const abonoHint = String(payload.tarjetaAbono || '').trim();
+      if (abonoHint || catNorm.indexOf('tarjeta') !== -1 || catNorm.indexOf('credito') !== -1) {
+        const targetCard = matchCreditCardName_(abonoHint || descripcion, getCreditCardNames_(ss));
+        if (targetCard && applyCreditCardDelta_(ss, targetCard, -monto)) {
+          creditMsg = ' · Abono aplicado a ' + targetCard;
+        }
+      }
+    }
+
     SpreadsheetApp.flush();
+    const summary = buildSummary_(ss, sheet.getName());
+    summary.message = 'Gasto registrado en "' + sheet.getName() + '"' + creditMsg;
+    return summary;
   } finally {
     lock.releaseLock();
   }
-
-  const summary = buildSummary_(ss, sheet.getName());
-  summary.message = 'Gasto registrado en "' + sheet.getName() + '"';
-  return summary;
 }
 
 /**
@@ -715,6 +736,22 @@ function addIncome_(ss, payload) {
   const concepto = String(payload.concepto || payload.descripcion || 'Ingreso').trim();
   const destino = String(payload.destino || payload.metodoPago || 'Nomina').trim();
   const fechaDate = parseInputDate_(payload.fecha);
+
+  // Si el destino es una tarjeta de crédito, se trata de un abono/devolución directo a TC
+  const matchedDestCard = matchCreditCardName_(destino, getCreditCardNames_(ss));
+  if (matchedDestCard) {
+    const cLock = LockService.getDocumentLock();
+    cLock.waitLock(10000);
+    try {
+      applyCreditCardDelta_(ss, matchedDestCard, -monto);
+      SpreadsheetApp.flush();
+    } finally {
+      cLock.releaseLock();
+    }
+    const summary = buildSummary_(ss, sheet.getName());
+    summary.message = 'Abono aplicado a ' + matchedDestCard;
+    return summary;
+  }
 
   const lock = LockService.getDocumentLock();
   lock.waitLock(10000);
@@ -752,6 +789,173 @@ function addIncome_(ss, payload) {
   const summary = buildSummary_(ss, sheet.getName());
   summary.message = 'Ingreso registrado en "' + sheet.getName() + '"';
   return summary;
+}
+
+/**
+ * Normaliza nombres de tarjetas para emparejar "TC Banorte Clasic", "Banorte Clásica", "TC Amex", etc.
+ */
+function normalizeCardKey_(raw) {
+  let s = String(raw || '').trim().toLowerCase();
+  s = s.replace(/á/g, 'a').replace(/é/g, 'e').replace(/í/g, 'i').replace(/ó/g, 'o').replace(/ú/g, 'u').replace(/ñ/g, 'n');
+  s = s.replace(/\b(t\.c\.|tc|tarjeta|tarjetas|de|credito)\b/g, ' ');
+  s = s.replace(/american\s*express/g, 'amex');
+  s = s.replace(/\bclassic\b|\bclasic\b/g, 'clasica');
+  s = s.replace(/\boro\b/g, 'gold');
+  s = s.replace(/[^a-z0-9]+/g, ' ').trim();
+  return s;
+}
+
+function getCreditCardNames_(ss) {
+  const sh = ss.getSheetByName('Creditos');
+  if (!sh) return [];
+  const maxRows = Math.max(15, Math.min(sh.getLastRow(), 30));
+  const display = sh.getRange(1, 2, maxRows, 3).getDisplayValues(); // B..D
+  const names = [];
+  for (let r = 3; r < display.length; r++) {
+    const nombre = String(display[r][0] || '').trim();
+    const colD = String(display[r][2] || '').trim().toLowerCase();
+    if (colD.indexOf('total') !== -1 || nombre.toLowerCase().indexOf('total') !== -1) break;
+    if (!nombre || nombre.toLowerCase() === 'nombre' || nombre.toLowerCase() === 'creditos') continue;
+    names.push(nombre);
+  }
+  return names;
+}
+
+function matchCreditCardName_(raw, cardNames) {
+  const target = normalizeCardKey_(raw);
+  if (!target || !cardNames || cardNames.length === 0) return '';
+  // Reject obvious liquid accounts
+  if (target === 'nomina' || target === 'efectivo' || target === 'vales despensa' || target === 'cetes' || target === 'gbm') {
+    return '';
+  }
+  for (let i = 0; i < cardNames.length; i++) {
+    const nk = normalizeCardKey_(cardNames[i]);
+    if (nk && nk === target) return cardNames[i];
+  }
+  for (let i = 0; i < cardNames.length; i++) {
+    const nk = normalizeCardKey_(cardNames[i]);
+    if (!nk) continue;
+    if (target.indexOf(nk) !== -1 || nk.indexOf(target) !== -1) return cardNames[i];
+  }
+  // Token overlap fallback (e.g. "banorte clasica")
+  const tTokens = target.split(' ').filter(function(x) { return x.length >= 2; });
+  let best = '';
+  let bestScore = 0;
+  for (let i = 0; i < cardNames.length; i++) {
+    const cTokens = normalizeCardKey_(cardNames[i]).split(' ').filter(function(x) { return x.length >= 2; });
+    if (cTokens.length === 0) continue;
+    let score = 0;
+    for (let j = 0; j < cTokens.length; j++) {
+      if (tTokens.indexOf(cTokens[j]) !== -1) score++;
+    }
+    if (score === cTokens.length && score > bestScore) {
+      best = cardNames[i];
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * Ajusta una tarjeta en la pestaña "Creditos":
+ *   deltaDeuda > 0 => COMPRA (resta Disponible, suma Saldo Total / Final)
+ *   deltaDeuda < 0 => ABONO/PAGO (suma Disponible, resta Saldo Total y Saldo a la Fecha si aplica)
+ * Respeta fórmulas existentes en Col E, G o H.
+ */
+function applyCreditCardDelta_(ss, cardHint, deltaDeuda) {
+  const sh = ss.getSheetByName('Creditos');
+  if (!sh || !cardHint || !deltaDeuda) return false;
+  const maxRows = Math.max(15, Math.min(sh.getLastRow(), 30));
+  const values = sh.getRange(1, 1, maxRows, 10).getValues();
+  const display = sh.getRange(1, 1, maxRows, 10).getDisplayValues();
+  const formulas = sh.getRange(1, 1, maxRows, 10).getFormulas();
+
+  const cardNames = [];
+  const rowMap = {};
+  for (let r = 3; r < values.length; r++) {
+    const nombre = String(display[r][1] || '').trim();
+    const colD = String(display[r][3] || '').trim().toLowerCase();
+    if (colD.indexOf('total') !== -1 || nombre.toLowerCase().indexOf('total') !== -1) break;
+    if (!nombre || nombre.toLowerCase() === 'nombre' || nombre.toLowerCase() === 'creditos') continue;
+    cardNames.push(nombre);
+    rowMap[nombre] = r;
+  }
+
+  const matched = matchCreditCardName_(cardHint, cardNames);
+  if (!matched) return false;
+
+  const r = rowMap[matched];
+  const row1Based = r + 1;
+  const oldDisp = toNumber_(values[r][4]);     // Col E
+  const linea = toNumber_(values[r][5]);       // Col F
+  const oldTotal = toNumber_(values[r][6]);    // Col G
+  const oldFecha = toNumber_(values[r][7]);    // Col H
+
+  const formulaE = String(formulas[r][4] || '').trim();
+  const formulaG = String(formulas[r][6] || '').trim();
+  const formulaH = String(formulas[r][7] || '').trim();
+
+  const newTotal = Math.max(0, round2_(oldTotal + deltaDeuda));
+  const newDisp = linea > 0
+    ? Math.min(linea, Math.max(0, round2_(oldDisp - deltaDeuda)))
+    : Math.max(0, round2_(oldDisp - deltaDeuda));
+
+  if (!formulaG) {
+    sh.getRange(row1Based, 7).setValue(newTotal).setNumberFormat(' $ #,##0.00 ');
+  }
+  if (!formulaE) {
+    sh.getRange(row1Based, 5).setValue(newDisp).setNumberFormat(' $ #,##0.00 ');
+  }
+
+  if (deltaDeuda < 0 && oldFecha > 0 && !formulaH) {
+    const newFecha = Math.max(0, round2_(oldFecha + deltaDeuda));
+    sh.getRange(row1Based, 8).setValue(newFecha).setNumberFormat(' $ #,##0.00 ');
+  }
+  return true;
+}
+
+/**
+ * Acción explícita "creditPayment": aplica un abono o pago a una tarjeta de crédito.
+ * Si origen !== 'directo', también registra el egreso en la hoja mensual (categoría "Tarjetas de Credito").
+ */
+function payCreditCard_(ss, payload) {
+  const tarjeta = String(payload.tarjeta || payload.card || '').trim();
+  const monto = round2_(toNumber_(payload.monto));
+  const origen = String(payload.origen || 'Nomina').trim();
+  if (!tarjeta || !(monto > 0)) {
+    return { ok: false, error: 'Tarjeta o monto de abono inválido.' };
+  }
+
+  if (origen.toLowerCase() === 'directo') {
+    const lock = LockService.getDocumentLock();
+    lock.waitLock(10000);
+    try {
+      const ok = applyCreditCardDelta_(ss, tarjeta, -monto);
+      if (!ok) {
+        return { ok: false, error: 'No se encontró la tarjeta "' + tarjeta + '" en la pestaña Creditos.' };
+      }
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
+    const monthlySheets = listMonthlySheets_(ss);
+    const sheet = resolveTargetSheet_(ss, payload.sheet, monthlySheets);
+    const summary = buildSummary_(ss, sheet.getName());
+    summary.message = 'Abono aplicado a ' + tarjeta;
+    return summary;
+  }
+
+  // Pago desde cuenta líquida (Nomina / Efectivo): registrar gasto y restar deuda en Creditos
+  const expPayload = {
+    sheet: payload.sheet,
+    monto: monto,
+    fecha: payload.fecha,
+    categoria: 'Tarjetas de Credito',
+    descripcion: String(payload.descripcion || ('Abono ' + tarjeta)).trim(),
+    metodoPago: origen,
+    tarjetaAbono: tarjeta
+  };
+  return addExpense_(ss, expPayload);
 }
 
 /**

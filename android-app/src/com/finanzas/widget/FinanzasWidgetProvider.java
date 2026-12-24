@@ -91,57 +91,86 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
 
     private static RemoteViews buildRemoteViews(Context context, JSONObject data) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_finanzas);
+        NorteTheme theme = NorteTheme.of(context);
+        boolean dark = theme.dark;
+        boolean hidden = FinanceStore.isBalanceHidden(context);
+
+        // Apply Norte Dark / Light surfaces dynamically
+        views.setInt(R.id.widget_root, "setBackgroundResource",
+                dark ? R.drawable.widget_bg : R.drawable.widget_bg_light);
+        views.setInt(R.id.widget_hero_box, "setBackgroundResource",
+                dark ? R.drawable.widget_hero_dark : R.drawable.widget_hero_light);
+        views.setInt(R.id.btn_widget_refresh, "setBackgroundResource",
+                dark ? R.drawable.widget_btn_secondary : R.drawable.widget_btn_secondary_light);
+        views.setTextColor(R.id.btn_widget_refresh, theme.ink2);
+        views.setTextColor(R.id.tv_widget_sheet, theme.muted);
+        views.setTextColor(R.id.tv_widget_updated, theme.muted);
+        views.setInt(R.id.btn_widget_add_expense, "setBackgroundResource",
+                dark ? R.drawable.widget_btn_secondary : R.drawable.widget_btn_secondary_light);
+        views.setTextColor(R.id.btn_widget_add_expense, theme.ink);
+        views.setInt(R.id.btn_widget_add_income, "setBackgroundResource",
+                dark ? R.drawable.widget_btn_primary : R.drawable.widget_btn_primary_light);
+        views.setTextColor(R.id.btn_widget_add_income, theme.onPrimary);
+        views.setInt(R.id.tv_widget_pending_badge, "setBackgroundResource",
+                dark ? R.drawable.widget_badge_amber_dark : R.drawable.widget_badge_amber_light);
+        views.setTextColor(R.id.tv_widget_pending_badge, theme.accentInk);
+        views.setInt(R.id.widget_pending_strip, "setBackgroundResource",
+                dark ? R.drawable.widget_pending_strip : R.drawable.widget_pending_strip_light);
+        views.setTextColor(R.id.tv_widget_pending_text, theme.accent);
+        views.setTextColor(R.id.tv_widget_pending_action, theme.accent);
 
         String activeSheet = data.optString("activeSheet", "Mis Finanzas");
         String updatedAt = data.optString("updatedAt", "");
         views.setTextViewText(R.id.tv_widget_sheet, "●  " + activeSheet);
         views.setTextViewText(R.id.tv_widget_updated, FinanceStore.isConfigured(context) ? shortenTimestamp(updatedAt) : "Demo");
 
-        // Pending bank notification count indicator
         int pendingCount = FinanceStore.getPendingDetections(context).length();
         if (pendingCount > 0) {
             views.setViewVisibility(R.id.tv_widget_pending_badge, View.VISIBLE);
-            views.setTextViewText(R.id.tv_widget_pending_badge, "🔔 " + pendingCount);
+            views.setTextViewText(R.id.tv_widget_pending_badge, "Alertas · " + pendingCount);
             views.setViewVisibility(R.id.widget_pending_strip, View.VISIBLE);
             views.setTextViewText(R.id.tv_widget_pending_text,
-                    "🔔 " + pendingCount + (pendingCount == 1 ? " registro por revisar" : " registros por revisar"));
+                    pendingCount + (pendingCount == 1 ? " movimiento por revisar" : " movimientos por revisar"));
         } else {
             views.setViewVisibility(R.id.tv_widget_pending_badge, View.GONE);
             views.setViewVisibility(R.id.widget_pending_strip, View.GONE);
         }
 
-        // Hero available balance (Liquidez total)
+        // Hero available balance (respects hide_balance)
         JSONObject liq = data.optJSONObject("liquidez");
         double liqTotal = liq != null ? liq.optDouble("total", 0) : 0;
-        views.setTextViewText(R.id.tv_widget_liquidez_total, FinanceStore.formatMxn(liqTotal));
-
-        // Subtle single-line summary
-        StringBuilder sub = new StringBuilder();
-        if (liq != null) {
-            JSONArray cuentas = liq.optJSONArray("cuentas");
-            if (cuentas != null) {
-                int shown = 0;
-                for (int i = 0; i < cuentas.length() && shown < 2; i++) {
-                    JSONObject c = cuentas.optJSONObject(i);
-                    if (c == null) continue;
-                    if (shown > 0) sub.append("  ·  ");
-                    sub.append(shortenAccountName(c.optString("nombre", "")))
-                       .append(' ')
-                       .append(compactAmount(c.optDouble("monto", 0)));
-                    shown++;
-                }
-            }
-        }
-
         JSONObject pres = data.optJSONObject("presupuesto");
         double presRestante = pres != null ? pres.optDouble("restante", 0) : 0;
         int pct = pres != null ? (int) Math.round(Math.min(100, Math.max(0, pres.optDouble("pct", 0)))) : 0;
-        if (pres != null && pres.optDouble("inicial", 0) > 0) {
-            if (sub.length() > 0) sub.append("  ·  ");
-            sub.append("Libre ").append(compactAmount(presRestante));
+
+        if (hidden) {
+            views.setTextViewText(R.id.tv_widget_liquidez_total, "••••••");
+            views.setTextViewText(R.id.tv_widget_liquidez_sub, "Saldos ocultos · Toca para abrir");
+        } else {
+            views.setTextViewText(R.id.tv_widget_liquidez_total, FinanceStore.formatMxn(liqTotal));
+            StringBuilder sub = new StringBuilder();
+            if (liq != null) {
+                JSONArray cuentas = liq.optJSONArray("cuentas");
+                if (cuentas != null) {
+                    int shown = 0;
+                    for (int i = 0; i < cuentas.length() && shown < 2; i++) {
+                        JSONObject c = cuentas.optJSONObject(i);
+                        if (c == null) continue;
+                        if (shown > 0) sub.append(" · ");
+                        sub.append(shortenAccountName(c.optString("nombre", "")))
+                                .append(' ')
+                                .append(compactAmount(c.optDouble("monto", 0)));
+                        shown++;
+                    }
+                }
+            }
+            if (pres != null && pres.optDouble("inicial", 0) > 0) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append("Libre ").append(compactAmount(presRestante));
+            }
+            views.setTextViewText(R.id.tv_widget_liquidez_sub,
+                    sub.length() > 0 ? sub.toString() : "Toca para abrir tus finanzas");
         }
-        views.setTextViewText(R.id.tv_widget_liquidez_sub,
-                sub.length() > 0 ? sub.toString() : "Toca para abrir tus finanzas");
 
         boolean isDanger = presRestante < 0 || pct >= 85;
         if (isDanger) {
@@ -164,7 +193,6 @@ public class FinanzasWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.widget_root,
                 PendingIntent.getActivity(context, 100, openAppIntent, flags));
 
-        // Tapping badge or review strip opens Notifications panel directly
         Intent openNotifsIntent = new Intent(context, MainActivity.class);
         openNotifsIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         openNotifsIntent.putExtra(EXTRA_OPEN_NOTIFS, true);

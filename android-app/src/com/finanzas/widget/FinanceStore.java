@@ -30,6 +30,7 @@ public class FinanceStore {
     private static final String KEY_THEME_MODE = "theme_mode";
     private static final String KEY_HIDE_BALANCE = "hide_balance";
     private static final String KEY_SAVINGS_GOALS = "savings_goals_json";
+    private static final String KEY_CREDIT_OVERLAYS = "credit_local_overlays_json";
 
     public static String getThemeMode(Context ctx) {
         String mode = prefs(ctx).getString(KEY_THEME_MODE, "dark");
@@ -253,6 +254,11 @@ public class FinanceStore {
         }
         JSONObject obj = new JSONObject(trimmed);
         if (obj.optBoolean("ok", false)) {
+            if (obj.optInt("creditEngineVersion", 0) >= 2) {
+                clearCreditOverlays(ctx);
+            } else {
+                applyCreditOverlaysToState(ctx, obj);
+            }
             saveCachedJson(ctx, obj);
             String active = obj.optString("activeSheet", "");
             if (!active.isEmpty() && !"auto".equals(sheet)) {
@@ -263,9 +269,8 @@ public class FinanceStore {
     }
 
     /**
-     * Envía addExpense, addIncome o createMonth al Google Apps Script.
-     * Si el usuario aún está en Modo Demo (sin URL), actualiza el estado local de prueba
-     * para que pueda probar tanto la app como el widget de inmediato.
+     * Envía addExpense, addIncome, createMonth, updateInvestment o creditPayment al Apps Script.
+     * Incluye compatibilidad inmediata con Code.gs v1 mediante overlay local en Creditos.
      */
     public static JSONObject sendAction(Context ctx, JSONObject payload) throws Exception {
         String baseUrl = getScriptUrl(ctx);
@@ -276,6 +281,7 @@ public class FinanceStore {
         if (urlErr != null) {
             throw new Exception(urlErr);
         }
+        String action = payload.optString("action", "");
         String token = getApiToken(ctx);
         if (!token.isEmpty()) {
             payload.put("token", token);
@@ -286,7 +292,74 @@ public class FinanceStore {
             throw new Exception("Google devolvió una página de inicio de sesión en lugar de datos. Verifica que la URL termine en /exec y que el acceso sea 'Cualquier persona'.");
         }
         JSONObject obj = new JSONObject(trimmed);
+
+        // Fallback automático si el usuario aún no ha re-desplegado Code.gs v2
+        if (!obj.optBoolean("ok", false)
+                && "creditPayment".equals(action)
+                && obj.optString("error", "").toLowerCase(Locale.US).contains("no reconocida")) {
+            String origen = payload.optString("origen", "Nomina");
+            String tarjeta = payload.optString("tarjeta", "");
+            double monto = payload.optDouble("monto", 0);
+            if (!"directo".equalsIgnoreCase(origen)) {
+                JSONObject expPayload = new JSONObject();
+                expPayload.put("action", "addExpense");
+                expPayload.put("sheet", payload.optString("sheet", "auto"));
+                expPayload.put("monto", monto);
+                expPayload.put("fecha", payload.optString("fecha", todayIso()));
+                expPayload.put("categoria", "Tarjetas de Credito");
+                expPayload.put("descripcion", payload.optString("descripcion", "Abono " + tarjeta));
+                expPayload.put("metodoPago", origen);
+                if (!token.isEmpty()) expPayload.put("token", token);
+                JSONObject expRes = new JSONObject(executeHttpWithRedirects(baseUrl, "POST", expPayload.toString()).trim());
+                if (expRes.optBoolean("ok", false)) {
+                    recordCreditOverlay(ctx, expRes, tarjeta, -monto);
+                    applyCreditOverlaysToState(ctx, expRes);
+                    saveCachedJson(ctx, expRes);
+                    expRes.put("message", "Abono aplicado a " + tarjeta + " (actualiza Code.gs para persistirlo en hoja Creditos)");
+                }
+                return expRes;
+            } else {
+                JSONObject cached = getCachedOrDemoJson(ctx);
+                recordCreditOverlay(ctx, cached, tarjeta, -monto);
+                applyCreditOverlaysToState(ctx, cached);
+                cached.put("ok", true);
+                cached.put("updatedAt", nowShortTime() + " (Local)");
+                cached.put("message", "Abono aplicado localmente a " + tarjeta + " (actualiza Code.gs para sincronizar en hoja Creditos)");
+                saveCachedJson(ctx, cached);
+                return cached;
+            }
+        }
+
         if (obj.optBoolean("ok", false)) {
+            if (obj.optInt("creditEngineVersion", 0) >= 2) {
+                clearCreditOverlays(ctx);
+            } else {
+                if ("addExpense".equals(action)) {
+                    double monto = payload.optDouble("monto", 0);
+                    String metodo = payload.optString("metodoPago", "");
+                    String cat = payload.optString("categoria", "");
+                    String abonoHint = payload.optString("tarjetaAbono", payload.optString("descripcion", ""));
+                    String payCard = matchCreditCardName(metodo, obj);
+                    if (!payCard.isEmpty() && monto > 0) {
+                        recordCreditOverlay(ctx, obj, payCard, monto);
+                    } else if (monto > 0 && (normalizeCardKey(cat).contains("tarjeta") || !payload.optString("tarjetaAbono", "").isEmpty())) {
+                        String tgtCard = matchCreditCardName(abonoHint, obj);
+                        if (!tgtCard.isEmpty()) {
+                            recordCreditOverlay(ctx, obj, tgtCard, -monto);
+                        }
+                    }
+                } else if ("addIncome".equals(action)) {
+                    double monto = payload.optDouble("monto", 0);
+                    String destino = payload.optString("destino", "");
+                    String destCard = matchCreditCardName(destino, obj);
+                    if (!destCard.isEmpty() && monto > 0) {
+                        recordCreditOverlay(ctx, obj, destCard, -monto);
+                    }
+                } else if ("creditPayment".equals(action)) {
+                    recordCreditOverlay(ctx, obj, payload.optString("tarjeta", ""), -payload.optDouble("monto", 0));
+                }
+                applyCreditOverlaysToState(ctx, obj);
+            }
             saveCachedJson(ctx, obj);
         }
         return obj;
@@ -432,12 +505,34 @@ public class FinanceStore {
                 }
             }
             pres.put("alertas", alertas);
+
+            // Actualizar tarjeta de crédito en Demo si aplica
+            String payCard = matchCreditCardName(metodo, state);
+            if (!payCard.isEmpty()) {
+                applyCreditDeltaToJson(state, payCard, monto);
+            } else {
+                String abonoHint = payload.optString("tarjetaAbono", "");
+                if (!abonoHint.isEmpty() || normalizeCardKey(cat).contains("tarjeta")) {
+                    String target = matchCreditCardName(abonoHint.isEmpty() ? desc : abonoHint, state);
+                    if (!target.isEmpty()) applyCreditDeltaToJson(state, target, -monto);
+                }
+            }
+
             state.put("updatedAt", nowShortTime() + " (Demo)");
             state.put("message", "Gasto guardado en Modo Demo. Conecta tu URL para escribir en Google Sheets.");
         } else if ("addIncome".equals(action) && monto > 0) {
             String concepto = payload.optString("concepto", "Ingreso");
             String destino = payload.optString("destino", "Nomina");
             String fecha = payload.optString("fecha", todayIso());
+
+            String destCard = matchCreditCardName(destino, state);
+            if (!destCard.isEmpty()) {
+                applyCreditDeltaToJson(state, destCard, -monto);
+                state.put("updatedAt", nowShortTime() + " (Demo)");
+                state.put("message", "Abono aplicado a " + destCard + " (Demo).");
+                saveCachedJson(ctx, state);
+                return state;
+            }
 
             JSONObject mov = new JSONObject();
             mov.put("id", "DEMO-" + System.currentTimeMillis());
@@ -472,10 +567,239 @@ public class FinanceStore {
             liq.put("total", newLiqTotal);
             state.put("updatedAt", nowShortTime() + " (Demo)");
             state.put("message", "Ingreso guardado en Modo Demo. Conecta tu URL para escribir en Google Sheets.");
+        } else if ("creditPayment".equals(action) && monto > 0) {
+            String tarjeta = payload.optString("tarjeta", "");
+            String origen = payload.optString("origen", "Nomina");
+            if (!"directo".equalsIgnoreCase(origen)) {
+                JSONObject expPayload = new JSONObject();
+                expPayload.put("action", "addExpense");
+                expPayload.put("monto", monto);
+                expPayload.put("fecha", payload.optString("fecha", todayIso()));
+                expPayload.put("categoria", "Tarjetas de Credito");
+                expPayload.put("descripcion", payload.optString("descripcion", "Abono " + tarjeta));
+                expPayload.put("metodoPago", origen);
+                expPayload.put("tarjetaAbono", tarjeta);
+                return applyLocalDemoMutation(ctx, expPayload);
+            } else {
+                applyCreditDeltaToJson(state, tarjeta, -monto);
+                state.put("updatedAt", nowShortTime() + " (Demo)");
+                state.put("message", "Abono aplicado a " + tarjeta + " (Demo).");
+            }
         }
 
         saveCachedJson(ctx, state);
         return state;
+    }
+
+    // --- Smart Credit Card Matching & v1 Local Overlay Engine ---
+
+    public static String normalizeCardKey(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toLowerCase(Locale.US);
+        s = s.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u").replace("ñ", "n");
+        s = s.replaceAll("\\b(t\\.c\\.|tc|tarjeta|tarjetas|de|credito)\\b", " ");
+        s = s.replaceAll("american\\s*express", "amex");
+        s = s.replaceAll("\\bclassic\\b|\\bclasic\\b", "clasica");
+        s = s.replaceAll("\\boro\\b", "gold");
+        s = s.replaceAll("[^a-z0-9]+", " ").trim();
+        return s;
+    }
+
+    public static java.util.List<String> getCreditCardNames(JSONObject state) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (state == null) return names;
+        JSONObject cred = state.optJSONObject("creditos");
+        JSONArray arr = cred != null ? cred.optJSONArray("tarjetas") : null;
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject t = arr.optJSONObject(i);
+                if (t != null) {
+                    String n = t.optString("nombre", "").trim();
+                    if (!n.isEmpty()) names.add(n);
+                }
+            }
+        }
+        return names;
+    }
+
+    public static String matchCreditCardName(String raw, JSONObject state) {
+        String target = normalizeCardKey(raw);
+        if (target.isEmpty()) return "";
+        if ("nomina".equals(target) || "efectivo".equals(target)
+                || "vales despensa".equals(target) || "cetes".equals(target) || "gbm".equals(target)) {
+            return "";
+        }
+        java.util.List<String> cardNames = getCreditCardNames(state);
+        for (String name : cardNames) {
+            if (normalizeCardKey(name).equals(target)) return name;
+        }
+        for (String name : cardNames) {
+            String nk = normalizeCardKey(name);
+            if (!nk.isEmpty() && (target.contains(nk) || nk.contains(target))) return name;
+        }
+        // Fallback token check
+        String[] tTokens = target.split(" ");
+        String best = "";
+        int bestScore = 0;
+        for (String name : cardNames) {
+            String nk = normalizeCardKey(name);
+            if (nk.isEmpty()) continue;
+            String[] cTokens = nk.split(" ");
+            int score = 0;
+            for (String ct : cTokens) {
+                if (ct.length() < 2) continue;
+                for (String tt : tTokens) {
+                    if (ct.equals(tt)) {
+                        score++;
+                        break;
+                    }
+                }
+            }
+            if (score == cTokens.length && score > bestScore) {
+                best = name;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    public static boolean isCreditCardMethod(String raw, JSONObject state) {
+        if (!matchCreditCardName(raw, state).isEmpty()) return true;
+        String lower = raw == null ? "" : raw.toLowerCase(Locale.US);
+        return lower.startsWith("tc ") || lower.contains(" amex") || lower.contains("liverpool tc");
+    }
+
+    private static synchronized void clearCreditOverlays(Context ctx) {
+        prefs(ctx).edit().remove(KEY_CREDIT_OVERLAYS).apply();
+    }
+
+    private static synchronized void recordCreditOverlay(Context ctx, JSONObject state, String cardName, double deltaDeuda) {
+        if (cardName == null || cardName.isEmpty() || deltaDeuda == 0) return;
+        String key = normalizeCardKey(cardName);
+        if (key.isEmpty()) return;
+
+        double baseSheetTotal = -1;
+        JSONObject cred = state != null ? state.optJSONObject("creditos") : null;
+        JSONArray tarjetas = cred != null ? cred.optJSONArray("tarjetas") : null;
+        if (tarjetas != null) {
+            for (int i = 0; i < tarjetas.length(); i++) {
+                JSONObject t = tarjetas.optJSONObject(i);
+                if (t != null && normalizeCardKey(t.optString("nombre", "")).equals(key)) {
+                    baseSheetTotal = t.optDouble("saldoTotal", 0);
+                    break;
+                }
+            }
+        }
+        if (baseSheetTotal < 0) return;
+
+        try {
+            JSONArray overlays = new JSONArray(prefs(ctx).getString(KEY_CREDIT_OVERLAYS, "[]"));
+            boolean merged = false;
+            for (int i = 0; i < overlays.length(); i++) {
+                JSONObject o = overlays.optJSONObject(i);
+                if (o != null && key.equals(o.optString("cardKey", ""))) {
+                    double prevDelta = o.optDouble("deltaDeuda", 0);
+                    o.put("deltaDeuda", Math.round((prevDelta + deltaDeuda) * 100.0) / 100.0);
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                overlays.put(new JSONObject()
+                        .put("cardKey", key)
+                        .put("cardName", cardName)
+                        .put("baseSheetTotal", baseSheetTotal)
+                        .put("deltaDeuda", Math.round(deltaDeuda * 100.0) / 100.0));
+            }
+            prefs(ctx).edit().putString(KEY_CREDIT_OVERLAYS, overlays.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private static synchronized void applyCreditOverlaysToState(Context ctx, JSONObject state) {
+        String raw = prefs(ctx).getString(KEY_CREDIT_OVERLAYS, "[]");
+        if (raw == null || "[]".equals(raw)) return;
+        try {
+            JSONArray overlays = new JSONArray(raw);
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < overlays.length(); i++) {
+                JSONObject o = overlays.optJSONObject(i);
+                if (o == null) continue;
+                String key = o.optString("cardKey", "");
+                double baseTotal = o.optDouble("baseSheetTotal", -1);
+                double delta = o.optDouble("deltaDeuda", 0);
+
+                JSONObject cred = state != null ? state.optJSONObject("creditos") : null;
+                JSONArray tarjetas = cred != null ? cred.optJSONArray("tarjetas") : null;
+                if (tarjetas == null) continue;
+
+                boolean found = false;
+                for (int j = 0; j < tarjetas.length(); j++) {
+                    JSONObject t = tarjetas.optJSONObject(j);
+                    if (t != null && normalizeCardKey(t.optString("nombre", "")).equals(key)) {
+                        found = true;
+                        double sheetTotal = t.optDouble("saldoTotal", 0);
+                        // Si la hoja cambió manualmente, descartamos el overlay para evitar duplicar
+                        if (Math.abs(sheetTotal - baseTotal) < 0.02) {
+                            applyCreditDeltaToJson(state, t.optString("nombre", ""), delta);
+                            kept.put(o);
+                        }
+                        break;
+                    }
+                }
+                if (!found) {
+                    kept.put(o);
+                }
+            }
+            prefs(ctx).edit().putString(KEY_CREDIT_OVERLAYS, kept.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    public static void applyCreditDeltaToJson(JSONObject state, String cardName, double deltaDeuda) {
+        if (state == null || cardName == null || cardName.isEmpty() || deltaDeuda == 0) return;
+        JSONObject cred = state.optJSONObject("creditos");
+        JSONArray tarjetas = cred != null ? cred.optJSONArray("tarjetas") : null;
+        if (tarjetas == null) return;
+        String key = normalizeCardKey(cardName);
+        try {
+            double totalDisp = 0, totalLinea = 0, totalDeuda = 0, totalNoInt = 0, totalFut = 0;
+            for (int i = 0; i < tarjetas.length(); i++) {
+                JSONObject t = tarjetas.optJSONObject(i);
+                if (t == null) continue;
+                if (normalizeCardKey(t.optString("nombre", "")).equals(key)) {
+                    double linea = t.optDouble("lineaCredito", 0);
+                    double oldTotal = t.optDouble("saldoTotal", 0);
+                    double oldDisp = t.optDouble("saldoDisponible", 0);
+                    double oldFecha = t.optDouble("saldoFecha", 0);
+
+                    double newTotal = Math.max(0, Math.round((oldTotal + deltaDeuda) * 100.0) / 100.0);
+                    double newDisp = linea > 0
+                            ? Math.min(linea, Math.max(0, Math.round((oldDisp - deltaDeuda) * 100.0) / 100.0))
+                            : Math.max(0, Math.round((oldDisp - deltaDeuda) * 100.0) / 100.0);
+                    double uso = linea > 0 ? Math.round((newTotal / linea) * 1000.0) / 10.0 : 0;
+
+                    t.put("saldoTotal", newTotal);
+                    t.put("saldoDisponible", newDisp);
+                    t.put("usoPct", uso);
+                    if (deltaDeuda < 0 && oldFecha > 0) {
+                        t.put("saldoFecha", Math.max(0, Math.round((oldFecha + deltaDeuda) * 100.0) / 100.0));
+                    }
+                }
+                totalDisp += t.optDouble("saldoDisponible", 0);
+                totalLinea += t.optDouble("lineaCredito", 0);
+                totalDeuda += t.optDouble("saldoTotal", 0);
+                totalNoInt += t.optDouble("saldoFecha", 0);
+                totalFut += t.optDouble("saldoFuturo", 0);
+            }
+            cred.put("totalDisponible", Math.round(totalDisp * 100.0) / 100.0);
+            cred.put("totalLinea", Math.round(totalLinea * 100.0) / 100.0);
+            cred.put("totalDeuda", Math.round(totalDeuda * 100.0) / 100.0);
+            cred.put("totalPagoNoIntereses", Math.round(totalNoInt * 100.0) / 100.0);
+            cred.put("totalFuturo", Math.round(totalFut * 100.0) / 100.0);
+            cred.put("usoGlobalPct", totalLinea > 0 ? Math.round((totalDeuda / totalLinea) * 1000.0) / 10.0 : 0);
+        } catch (JSONException ignored) {
+        }
     }
 
     /**
@@ -554,10 +878,42 @@ public class FinanceStore {
                     .put("Nomina").put("Efectivo").put("Cetes").put("GBM").put("Vales Despensa"));
             root.put("catalogos", catalogos);
 
+            JSONObject cred = new JSONObject();
+            cred.put("disponible", true);
+            cred.put("totalDisponible", 53500.00);
+            cred.put("totalLinea", 85000.00);
+            cred.put("totalDeuda", 31500.00);
+            cred.put("totalPagoNoIntereses", 14200.00);
+            cred.put("totalFuturo", 0.00);
+            cred.put("usoGlobalPct", 37.1);
+            JSONArray tarjetas = new JSONArray();
+            tarjetas.put(makeDemoCard("Banorte Clásica", "08/01", "28/01", 15, 22400, 30000, 7600, 4200));
+            tarjetas.put(makeDemoCard("Banorte Gold", "12/01", "02/02", 4, 18900, 35000, 16100, 6800));
+            tarjetas.put(makeDemoCard("AMEX", "18/01", "07/02", 10, 12200, 20000, 7800, 3200));
+            cred.put("tarjetas", tarjetas);
+            root.put("creditos", cred);
+
             return root;
         } catch (JSONException e) {
             return new JSONObject();
         }
+    }
+
+    private static JSONObject makeDemoCard(String nombre, String fCorte, String fPago, int dPago,
+                                           double disp, double linea, double total, double noInt) throws JSONException {
+        double uso = linea > 0 ? Math.round((total / linea) * 1000.0) / 10.0 : 0;
+        return new JSONObject()
+                .put("nombre", nombre)
+                .put("fechaCorte", fCorte)
+                .put("fechaPago", fPago)
+                .put("diasParaCorte", Math.max(0, dPago - 10))
+                .put("diasParaPago", dPago)
+                .put("saldoDisponible", disp)
+                .put("lineaCredito", linea)
+                .put("saldoTotal", total)
+                .put("saldoFecha", noInt)
+                .put("saldoFuturo", 0)
+                .put("usoPct", uso);
     }
 
     private static JSONObject makeCat(String concepto, double ini, double act, boolean op) throws JSONException {
