@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "stately-antler-pskhn",
+    "production": "stately-antler-pskhn"
+  }
+}

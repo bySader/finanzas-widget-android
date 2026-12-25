@@ -1,0 +1,6 @@
+node_modules/
+firebase-applet-config.json
+bun.lock
+.env
+.env.*
+*.log

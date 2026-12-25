@@ -2,12 +2,14 @@ package com.finanzas.widget;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +21,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -26,6 +29,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -41,17 +45,24 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Mis Finanzas v1.0.9 — "Norte" design system implementation.
+ * Mis Finanzas v2.0.0 — "Norte" design system implementation.
+ * Multi-user Cloud Run + 5-step Onboarding + Hardware Vault + Biometric/PIN Lock + OTA Updater.
  * Pure programmatic Android UI (no Activity XML), API 23+ & Java 8 compatible.
- * Preserves all existing features across 4 tabs: Resumen, Créditos, Gráficos, Movs.
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_QUICK_CAPTURE = 4001;
+    private static final int REQ_DEVICE_LOCK = 4009;
+    private static final long LOCK_TIMEOUT_MS = 2L * 60L * 1000L;
+
+    private static long lastUnlockedAtMs = 0L;
+    private static boolean onboardingShownThisSession = false;
+    private static boolean updateCheckedThisSession = false;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -65,6 +76,9 @@ public class MainActivity extends Activity {
     private String filterCategory = "";
     private String filterQuery = "";
     private boolean isSyncing = false;
+    private boolean isPromptingDeviceLock = false;
+    private boolean lockCancelledByUser = false;
+    private LinearLayout lockOverlay;
 
     // Header
     private TextView tvSubtitle;
@@ -138,6 +152,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyWindowPrivacyFlags();
         theme = NorteTheme.of(this);
         theme.applySystemBars(getWindow());
 
@@ -146,36 +161,162 @@ public class MainActivity extends Activity {
         renderState();
         switchTab(activeTab);
 
-        if (FinanceStore.isConfigured(this)) {
+        boolean authHandled = handleIncomingIntent(getIntent());
+        if (!authHandled && FinanceStore.isConfigured(this)) {
             syncFromSheet(null, false);
         }
-        handleOpenNotifsIntent(getIntent());
+
+        if (!updateCheckedThisSession) {
+            updateCheckedThisSession = true;
+            mainHandler.postDelayed(() -> checkForAppUpdate(false), 2000);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleOpenNotifsIntent(intent);
+        handleIncomingIntent(intent);
     }
 
-    private void handleOpenNotifsIntent(Intent intent) {
-        if (intent != null && intent.getBooleanExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS, false)) {
+    public void applyWindowPrivacyFlags() {
+        if (getWindow() == null) return;
+        if (FinanceStore.isHideRecentsEnabled(this)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+    }
+
+    public void markUnlockedNow() {
+        lastUnlockedAtMs = System.currentTimeMillis();
+        lockCancelledByUser = false;
+        if (lockOverlay != null) {
+            lockOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    private boolean handleIncomingIntent(Intent intent) {
+        if (intent == null) return false;
+        Uri data = intent.getData();
+        if (data != null
+                && "misfinanzas".equalsIgnoreCase(data.getScheme())
+                && "auth-callback".equalsIgnoreCase(data.getHost())) {
+            String state = data.getQueryParameter("state");
+            String expectedNonce = FinanceStore.getPendingAuthNonce(this);
+            if (!TextUtils.isEmpty(expectedNonce)
+                    && !TextUtils.isEmpty(state)
+                    && !expectedNonce.equals(state)) {
+                Toast.makeText(this, "Sesión no válida (state mismatch). Intenta de nuevo.", Toast.LENGTH_LONG).show();
+                intent.setData(null);
+                return false;
+            }
+
+            String uid = data.getQueryParameter("uid");
+            String email = data.getQueryParameter("email");
+            String name = data.getQueryParameter("name");
+            String idToken = data.getQueryParameter("idToken");
+            String refreshToken = data.getQueryParameter("refreshToken");
+            String portalUrl = data.getQueryParameter("portalUrl");
+
+            if (!TextUtils.isEmpty(idToken) || !TextUtils.isEmpty(refreshToken)) {
+                FinanceStore.saveCloudSession(this, uid, email, name, idToken, refreshToken, portalUrl);
+                intent.setData(null);
+                onboardingShownThisSession = false;
+                currentState = FinanceStore.getCachedOrDemoJson(this);
+                renderState();
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
+                String who = !TextUtils.isEmpty(email) ? email : (!TextUtils.isEmpty(name) ? name : "tu cuenta");
+                Toast.makeText(this, "Sesión iniciada como " + who, Toast.LENGTH_LONG).show();
+                syncFromSheet("auto", false);
+                return true;
+            }
+        }
+
+        if (intent.getBooleanExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS, false)) {
             intent.removeExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS);
             mainHandler.postDelayed(this::showNotificationsPanelDialog, 140);
+        }
+        return false;
+    }
+
+    private void startGoogleSignIn() {
+        String nonce = UUID.randomUUID().toString().replace("-", "");
+        FinanceStore.savePendingAuthNonce(this, nonce);
+        String url = FinanceStore.DEFAULT_CLOUD_URL + "/auth/mobile?state=" + Uri.encode(nonce);
+        try {
+            Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            startActivity(browser);
+        } catch (Exception e) {
+            Toast.makeText(this, "No se encontró navegador para abrir Google Sign-In", Toast.LENGTH_LONG).show();
         }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        applyWindowPrivacyFlags();
         currentState = FinanceStore.getCachedOrDemoJson(this);
         renderState();
+        enforceDeviceLockIfNeeded();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void enforceDeviceLockIfNeeded() {
+        if (lockOverlay == null) return;
+        if (!FinanceStore.isAppLockEnabled(this)) {
+            lockOverlay.setVisibility(View.GONE);
+            return;
+        }
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isKeyguardSecure()) {
+            lockOverlay.setVisibility(View.GONE);
+            return;
+        }
+        long elapsed = System.currentTimeMillis() - lastUnlockedAtMs;
+        if (elapsed > LOCK_TIMEOUT_MS) {
+            lockOverlay.setVisibility(View.VISIBLE);
+            if (!isPromptingDeviceLock && !lockCancelledByUser) {
+                promptDeviceUnlock();
+            }
+        } else {
+            lockOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void promptDeviceUnlock() {
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isKeyguardSecure()) {
+            markUnlockedNow();
+            return;
+        }
+        Intent lockIntent = km.createConfirmDeviceCredentialIntent(
+                "Mis Finanzas",
+                "Confirma tu identidad para ver tus finanzas");
+        if (lockIntent != null) {
+            isPromptingDeviceLock = true;
+            startActivityForResult(lockIntent, REQ_DEVICE_LOCK);
+        } else {
+            markUnlockedNow();
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_DEVICE_LOCK) {
+            isPromptingDeviceLock = false;
+            if (resultCode == RESULT_OK) {
+                markUnlockedNow();
+            } else {
+                lockCancelledByUser = true;
+                if (lockOverlay != null) {
+                    lockOverlay.setVisibility(View.VISIBLE);
+                }
+            }
+            return;
+        }
         if (requestCode == REQ_QUICK_CAPTURE && resultCode == RESULT_OK) {
             currentState = FinanceStore.getCachedOrDemoJson(this);
             renderState();
@@ -343,6 +484,56 @@ public class MainActivity extends Activity {
         fab.setOnClickListener(v -> openQuickCapture("gasto"));
         frame.addView(fab);
 
+        // 5. Biometric / Device PIN Lock Overlay (hides financial data until unlocked)
+        lockOverlay = new LinearLayout(this);
+        lockOverlay.setOrientation(LinearLayout.VERTICAL);
+        lockOverlay.setGravity(Gravity.CENTER);
+        lockOverlay.setBackgroundColor(theme.bg);
+        lockOverlay.setPadding(dp(28), dp(28), dp(28), dp(28));
+        lockOverlay.setClickable(true);
+        lockOverlay.setFocusable(true);
+        lockOverlay.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout lockCard = makeCard(theme.surface, theme.line, 24);
+        lockCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        lockCard.setPadding(dp(24), dp(28), dp(24), dp(26));
+
+        FrameLayout lockBadge = new FrameLayout(this);
+        lockBadge.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
+        GradientDrawable lbBg = new GradientDrawable();
+        lbBg.setCornerRadius(dp(18));
+        lbBg.setColor(theme.primarySoft);
+        lockBadge.setBackground(lbBg);
+        ImageView lockIv = new ImageView(this);
+        lockIv.setImageResource(R.drawable.ic_norte_spark);
+        lockIv.setColorFilter(theme.primary);
+        lockIv.setLayoutParams(new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        lockBadge.addView(lockIv);
+        lockCard.addView(lockBadge);
+
+        TextView lockTitle = makeText("Mis Finanzas bloqueado", 19, theme.ink, true);
+        lockTitle.setGravity(Gravity.CENTER);
+        lockTitle.setPadding(0, dp(14), 0, dp(6));
+        lockCard.addView(lockTitle);
+
+        TextView lockSub = makeText("Tu espacio financiero está protegido con la huella o PIN de tu dispositivo.", 13, theme.muted, false);
+        lockSub.setGravity(Gravity.CENTER);
+        lockSub.setPadding(0, 0, 0, dp(18));
+        lockCard.addView(lockSub);
+
+        TextView btnUnlock = makePill("Desbloquear", theme.primary, theme.onPrimary, Color.TRANSPARENT);
+        btnUnlock.setPadding(dp(26), dp(12), dp(26), dp(12));
+        btnUnlock.setOnClickListener(v -> {
+            lockCancelledByUser = false;
+            promptDeviceUnlock();
+        });
+        lockCard.addView(btnUnlock);
+
+        lockOverlay.addView(lockCard);
+        lockOverlay.setVisibility(View.GONE);
+        frame.addView(lockOverlay);
+
         return frame;
     }
 
@@ -350,11 +541,11 @@ public class MainActivity extends Activity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
 
-        // Setup Banner (when not configured yet)
-        setupBanner = makeCard(theme.positiveSoft, theme.alphaColor(theme.positive, 100), 18);
-        setupBanner.setOnClickListener(v -> showConfigDialog());
-        setupBanner.addView(makeText("Conecta tu Google Sheet", 13.5f, theme.positive, true));
-        TextView bd = makeText("Toca aquí para pegar la URL de Code.gs y sincronizar en vivo.", 12, theme.ink2, false);
+        // Setup Banner (when not signed in / configured yet)
+        setupBanner = makeCard(theme.primarySoft, theme.alphaColor(theme.primary, 110), 18);
+        setupBanner.setOnClickListener(v -> startGoogleSignIn());
+        setupBanner.addView(makeText("Inicia sesión para crear tu espacio privado", 13.5f, theme.primary, true));
+        TextView bd = makeText("Conecta tu cuenta de Google en 1 toque y configura tu liquidez, presupuesto, créditos e inversiones.", 12, theme.ink2, false);
         bd.setPadding(0, dp(3), 0, 0);
         setupBanner.addView(bd);
         wrap.addView(setupBanner);
@@ -529,8 +720,8 @@ public class MainActivity extends Activity {
         goalsContainer.setOrientation(LinearLayout.VERTICAL);
         wrap.addView(goalsContainer);
 
-        // 6. Inversiones Projection Card (Cetes 6% · GBM 3.5%)
-        wrap.addView(makeSectionHeader("Inversiones proyectadas", "Cetes · GBM", null));
+        // 6. Inversiones Projection Card
+        wrap.addView(makeSectionHeader("Inversiones proyectadas", "+ Agregar / Ajustar", v -> showInvestmentDialog(null)));
         LinearLayout invCard = makeCard(theme.surface, theme.line, 20);
         inversionesContainer = new LinearLayout(this);
         inversionesContainer.setOrientation(LinearLayout.VERTICAL);
@@ -598,7 +789,7 @@ public class MainActivity extends Activity {
         hero.addView(pbCredGlobal);
         wrap.addView(hero);
 
-        wrap.addView(makeSectionHeader("Tus tarjetas", null, null));
+        wrap.addView(makeSectionHeader("Tus tarjetas", "+ Agregar tarjeta", v -> showUpsertCreditCardDialog(null)));
         creditCardsContainer = new LinearLayout(this);
         creditCardsContainer.setOrientation(LinearLayout.VERTICAL);
         wrap.addView(creditCardsContainer);
@@ -823,7 +1014,14 @@ public class MainActivity extends Activity {
         String activeSheet = currentState.optString("activeSheet", "Datos");
         String updatedAt = currentState.optString("updatedAt", "");
         btnSheetPicker.setText(activeSheet + " ▾");
-        tvSubtitle.setText(configured ? ("Actualizado " + updatedAt) : "Vista previa (Demo)");
+        if (FinanceStore.hasCloudSession(this)) {
+            int outbox = FinanceStore.getOfflineOutboxCount(this);
+            tvSubtitle.setText(outbox > 0
+                    ? ("Cola offline (" + outbox + ") · " + updatedAt)
+                    : ("Nube · " + updatedAt));
+        } else {
+            tvSubtitle.setText(configured ? ("Actualizado " + updatedAt) : "Vista previa · Inicia sesión");
+        }
 
         JSONObject pres = currentState.optJSONObject("presupuesto");
         renderHeroAndAccounts();
@@ -1085,7 +1283,7 @@ public class MainActivity extends Activity {
                                 .put("nombre", name)
                                 .put("actual", act)
                                 .put("meta", tgt)
-                                .put("nota", act >= tgt ? "Meta completada ✓" : "Meta local");
+                                .put("nota", act >= tgt ? "Meta completada ✓" : (FinanceStore.hasCloudSession(this) ? "Sincronizada en tu cuenta" : "Meta local"));
                         if (editIndex != null && editIndex >= 0 && editIndex < goals.length()) {
                             goals.put(editIndex, obj);
                         } else {
@@ -1093,6 +1291,7 @@ public class MainActivity extends Activity {
                         }
                         FinanceStore.saveSavingsGoals(this, goals);
                         renderSavingsGoals();
+                        syncSavingsGoalsIfCloud(goals);
                     } catch (JSONException ignored) {
                     }
                 })
@@ -1105,9 +1304,30 @@ public class MainActivity extends Activity {
                 }
                 FinanceStore.saveSavingsGoals(this, next);
                 renderSavingsGoals();
+                syncSavingsGoalsIfCloud(next);
             });
         }
         b.show();
+    }
+
+    private void syncSavingsGoalsIfCloud(final JSONArray goals) {
+        if (!FinanceStore.hasCloudSession(this)) return;
+        final android.content.Context appCtx = getApplicationContext();
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", "saveSavingsGoals");
+                payload.put("goals", goals);
+                final JSONObject res = FinanceStore.sendAction(appCtx, payload);
+                mainHandler.post(() -> {
+                    if (res.optBoolean("ok", false)) {
+                        currentState = res;
+                        renderState();
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     private void renderInversionesCard() {
@@ -1116,9 +1336,10 @@ public class MainActivity extends Activity {
         JSONArray cuentas = inv != null ? inv.optJSONArray("cuentas") : null;
 
         if (cuentas == null || cuentas.length() == 0) {
-            inversionesContainer.addView(makeText(
-                    "Actualiza Code.gs en Apps Script para ver la proyección automática de Cetes (6%) y GBM (3.5%).",
-                    12, theme.muted, false));
+            String msg = (FinanceStore.hasCloudSession(this) || !FinanceStore.isConfigured(this))
+                    ? "Aún no tienes inversiones registradas. Toca '+ Agregar / Ajustar' para proyectar rendimientos de Cetes, GBM, Nu u otro instrumento."
+                    : "Actualiza Code.gs en Apps Script para ver la proyección automática de Cetes y GBM.";
+            inversionesContainer.addView(makeText(msg, 12, theme.muted, false));
             return;
         }
 
@@ -1163,8 +1384,7 @@ public class MainActivity extends Activity {
             tvRates.setPadding(0, dp(2), 0, 0);
             row.addView(tvRates);
 
-            final double finalProy = proyHoy;
-            row.setOnClickListener(v -> showUpdateInvestmentDialog(nombre, base, finalProy));
+            row.setOnClickListener(v -> showInvestmentDialog(c));
             inversionesContainer.addView(row);
         }
     }
@@ -1305,7 +1525,12 @@ public class MainActivity extends Activity {
 
         JSONArray tarjetas = cred.optJSONArray("tarjetas");
         if (tarjetas == null || tarjetas.length() == 0) {
-            creditCardsContainer.addView(makeText("No se encontraron tarjetas en la pestaña Creditos.", 12, theme.muted, false));
+            LinearLayout empty = makeCard(theme.surface, theme.line, 20);
+            String emptyMsg = (FinanceStore.hasCloudSession(this) || !FinanceStore.isConfigured(this))
+                    ? "Aún no tienes tarjetas registradas. Toca '+ Agregar tarjeta' arriba para configurar tus fechas de corte, pago y línea de crédito."
+                    : "No se encontraron tarjetas en la pestaña Creditos de tu Google Sheet.";
+            empty.addView(makeText(emptyMsg, 12.5f, theme.muted, false));
+            creditCardsContainer.addView(empty);
             return;
         }
 
@@ -1414,6 +1639,9 @@ public class MainActivity extends Activity {
                 NorteTheme.applyTabular(fut);
                 fut.setPadding(0, dp(5), 0, 0);
                 card.addView(fut);
+            }
+            if (FinanceStore.hasCloudSession(this) || FinanceStore.getScriptUrl(this).isEmpty()) {
+                card.setOnClickListener(v -> showUpsertCreditCardDialog(t));
             }
             creditCardsContainer.addView(card);
         }
@@ -2024,39 +2252,108 @@ public class MainActivity extends Activity {
         holder[0] = b.show();
     }
 
-    private void showUpdateInvestmentDialog(final String cuenta, final double base, final double proyectado) {
+    private void showInvestmentDialog(final JSONObject existingInv) {
+        final boolean isSheetOnly = !FinanceStore.hasCloudSession(this) && !FinanceStore.getScriptUrl(this).isEmpty();
+        final String initName = existingInv != null ? existingInv.optString("nombre", "") : "";
+        final double initBase = existingInv != null ? existingInv.optDouble("saldoBase", 0) : 0;
+        final double initProy = existingInv != null ? existingInv.optDouble("saldoProyectadoHoy", initBase) : 0;
+        final double initRate = existingInv != null ? existingInv.optDouble("tasaAnualPct", 9.5) : 9.5;
+
+        ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
+        sv.addView(box);
 
-        TextView info = new TextView(this);
-        info.setText("Base en Sheet: " + FinanceStore.formatMxn(base)
-                + "\nProyección a hoy: " + FinanceStore.formatMxn(proyectado)
-                + "\n\nEscribe el saldo real que ves en la app de " + cuenta + ":");
-        info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        box.addView(info);
+        if (isSheetOnly && existingInv == null) {
+            TextView note = makeText("En modo Google Sheet solo se ajustan las cuentas definidas en tu hoja (Cetes / GBM). Para agregar instrumentos personalizados inicia sesión con Google.", 12, theme.muted, false);
+            note.setPadding(0, 0, 0, dp(8));
+            box.addView(note);
+        }
 
+        final EditText etName = new EditText(this);
+        etName.setHint("Instrumento (ej. Cetes, GBM, Nu Cajita)");
+        etName.setSingleLine(true);
+        etName.setText(initName.isEmpty() && isSheetOnly ? "Cetes" : initName);
+
+        final EditText etRate = new EditText(this);
+        etRate.setHint("Tasa anual % (ej. 9.5)");
+        etRate.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etRate.setText(String.format(Locale.US, "%.2f", initRate));
+
+        if (existingInv == null) {
+            HorizontalScrollView presetScroll = new HorizontalScrollView(this);
+            presetScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout presetRow = new LinearLayout(this);
+            presetRow.setOrientation(LinearLayout.HORIZONTAL);
+            presetRow.setPadding(0, 0, 0, dp(8));
+            final String[][] presets = new String[][]{
+                    {"Cetes", "9.50"},
+                    {"Nu Cajita", "12.00"},
+                    {"GBM", "8.50"}
+            };
+            for (int i = 0; i < presets.length; i++) {
+                final String pName = presets[i][0];
+                final String pRate = presets[i][1];
+                TextView chip = makePill(pName + " · " + pRate + "%", theme.primarySoft, theme.primary, Color.TRANSPARENT);
+                if (i > 0) setLeftMargin(chip, 6);
+                chip.setOnClickListener(v -> {
+                    etName.setText(pName);
+                    etRate.setText(pRate);
+                });
+                presetRow.addView(chip);
+            }
+            presetScroll.addView(presetRow);
+            box.addView(presetScroll);
+        } else {
+            TextView info = makeText("Base: " + FinanceStore.formatMxn(initBase)
+                    + " · Proyección a hoy: " + FinanceStore.formatMxn(initProy), 12, theme.muted, false);
+            NorteTheme.applyTabular(info);
+            info.setPadding(0, 0, 0, dp(8));
+            box.addView(info);
+        }
+
+        box.addView(makeText("Nombre del instrumento:", 12, theme.ink2, true));
+        box.addView(etName);
+
+        TextView lblBal = makeText("Saldo real actual ($ MXN):", 12, theme.ink2, true);
+        lblBal.setPadding(0, dp(8), 0, 0);
+        box.addView(lblBal);
         final EditText etMonto = new EditText(this);
+        etMonto.setHint("0.00");
         etMonto.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        etMonto.setText(String.format(Locale.US, "%.2f", proyectado));
+        if (initProy > 0) etMonto.setText(String.format(Locale.US, "%.2f", initProy));
         box.addView(etMonto);
 
+        if (!isSheetOnly) {
+            TextView lblRate = makeText("Tasa anual estimada (%):", 12, theme.ink2, true);
+            lblRate.setPadding(0, dp(8), 0, 0);
+            box.addView(lblRate);
+            box.addView(etRate);
+        }
+
         new AlertDialog.Builder(this)
-                .setTitle("Actualizar " + cuenta)
-                .setView(box)
-                .setPositiveButton("Guardar en Sheet", (d, w) -> {
+                .setTitle(existingInv == null ? "Agregar o ajustar inversión" : ("Actualizar " + initName))
+                .setView(sv)
+                .setPositiveButton("Guardar", (d, w) -> {
+                    String cuenta = etName.getText().toString().trim();
+                    if (cuenta.isEmpty()) {
+                        Toast.makeText(this, "Escribe el nombre del instrumento", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     double val = parseSafeDouble(etMonto.getText().toString());
-                    if (val <= 0) {
+                    if (val < 0) {
                         Toast.makeText(this, "Monto inválido", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    sendInvestmentUpdate(cuenta, val);
+                    double rate = parseSafeDouble(etRate.getText().toString());
+                    sendInvestmentUpdate(cuenta, val, isSheetOnly ? null : rate);
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
     }
 
-    private void sendInvestmentUpdate(final String cuenta, final double monto) {
+    private void sendInvestmentUpdate(final String cuenta, final double monto, final Double annualRatePct) {
         final String sheet = currentState != null ? currentState.optString("activeSheet", "Datos") : "Datos";
         tvSubtitle.setText("Actualizando " + cuenta + "...");
         executor.execute(() -> {
@@ -2066,13 +2363,17 @@ public class MainActivity extends Activity {
                 payload.put("sheet", sheet);
                 payload.put("cuenta", cuenta);
                 payload.put("monto", monto);
+                if (annualRatePct != null) {
+                    payload.put("annualRatePct", annualRatePct);
+                }
                 final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
                 FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
                 mainHandler.post(() -> {
                     if (res.optBoolean("ok", false)) {
                         currentState = res;
                         renderState();
-                        Toast.makeText(MainActivity.this, cuenta + " actualizado ✓", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this,
+                                res.optString("message", cuenta + " actualizado ✓"), Toast.LENGTH_SHORT).show();
                     } else {
                         renderState();
                         Toast.makeText(MainActivity.this, res.optString("error", "Error al actualizar"), Toast.LENGTH_LONG).show();
@@ -2087,38 +2388,316 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void showConfigDialog() {
+    private void showUpsertCreditCardDialog(final JSONObject existingCard) {
+        boolean isSheetOnly = !FinanceStore.hasCloudSession(this) && !FinanceStore.getScriptUrl(this).isEmpty();
+        if (isSheetOnly) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Modo Google Sheet")
+                    .setMessage("Cuando usas una hoja de cálculo (/exec), tus tarjetas se leen directamente de la pestaña 'Creditos' de tu Google Sheet.\n\nSi deseas agregar y administrar tarjetas desde la app, inicia sesión con tu cuenta de Google en Ajustes.")
+                    .setPositiveButton("Entendido", null)
+                    .show();
+            return;
+        }
+
+        ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
+        sv.addView(box);
 
-        TextView help = new TextView(this);
-        help.setText("Pega la URL (/exec) de tu Google Apps Script (Code.gs):");
-        help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        box.addView(help);
+        final EditText etName = new EditText(this);
+        etName.setHint("Nombre (ej. Banorte Clásica, BBVA, Nu, AMEX)");
+        etName.setSingleLine(true);
+        if (existingCard != null) etName.setText(existingCard.optString("nombre", ""));
 
-        final EditText etUrl = new EditText(this);
-        etUrl.setHint("https://script.google.com/macros/s/.../exec");
-        etUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        etUrl.setText(FinanceStore.getScriptUrl(this));
-        box.addView(etUrl);
+        if (existingCard == null) {
+            HorizontalScrollView bankScroll = new HorizontalScrollView(this);
+            bankScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout bankRow = new LinearLayout(this);
+            bankRow.setOrientation(LinearLayout.HORIZONTAL);
+            bankRow.setPadding(0, 0, 0, dp(8));
+            String[] banks = new String[]{"Banorte Clásica", "BBVA", "Nu", "AMEX"};
+            for (int i = 0; i < banks.length; i++) {
+                final String b = banks[i];
+                TextView chip = makePill(b, theme.primarySoft, theme.primary, Color.TRANSPARENT);
+                if (i > 0) setLeftMargin(chip, 6);
+                chip.setOnClickListener(v -> etName.setText(b));
+                bankRow.addView(chip);
+            }
+            bankScroll.addView(bankRow);
+            box.addView(bankScroll);
+        }
 
-        final EditText etToken = new EditText(this);
-        etToken.setHint("PIN opcional (vacío si no usas)");
-        etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etToken.setText(FinanceStore.getApiToken(this));
-        box.addView(etToken);
+        box.addView(makeText("Nombre de la tarjeta:", 12, theme.ink2, true));
+        box.addView(etName);
 
-        TextView tvThemeLbl = new TextView(this);
-        tvThemeLbl.setText("\nTema de la app:");
-        tvThemeLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tvThemeLbl.setTypeface(NorteTheme.sansSemiBold(this));
+        TextView lblLimit = makeText("Línea de crédito ($ MXN):", 12, theme.ink2, true);
+        lblLimit.setPadding(0, dp(8), 0, 0);
+        box.addView(lblLimit);
+        final EditText etLimit = new EditText(this);
+        etLimit.setHint("25000");
+        etLimit.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        if (existingCard != null) etLimit.setText(String.format(Locale.US, "%.0f", existingCard.optDouble("lineaCredito", 0)));
+        box.addView(etLimit);
+
+        TextView lblDebt = makeText("Deuda actual / Saldo final ($ MXN):", 12, theme.ink2, true);
+        lblDebt.setPadding(0, dp(8), 0, 0);
+        box.addView(lblDebt);
+        final EditText etDebt = new EditText(this);
+        etDebt.setHint("0");
+        etDebt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        if (existingCard != null) etDebt.setText(String.format(Locale.US, "%.2f", existingCard.optDouble("saldoTotal", 0)));
+        box.addView(etDebt);
+
+        TextView lblDue = makeText("Pago para no generar intereses ($ MXN):", 12, theme.ink2, true);
+        lblDue.setPadding(0, dp(8), 0, 0);
+        box.addView(lblDue);
+        final EditText etDue = new EditText(this);
+        etDue.setHint("Igual a deuda actual si se deja vacío");
+        etDue.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        if (existingCard != null) etDue.setText(String.format(Locale.US, "%.2f", existingCard.optDouble("saldoFecha", 0)));
+        box.addView(etDue);
+
+        LinearLayout daysRow = new LinearLayout(this);
+        daysRow.setOrientation(LinearLayout.HORIZONTAL);
+        daysRow.setPadding(0, dp(8), 0, 0);
+
+        LinearLayout colCut = new LinearLayout(this);
+        colCut.setOrientation(LinearLayout.VERTICAL);
+        colCut.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        colCut.addView(makeText("Día corte (1-31):", 12, theme.ink2, true));
+        final EditText etCut = new EditText(this);
+        etCut.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etCut.setText(String.valueOf(existingCard != null ? existingCard.optInt("diaCorte", 15) : 15));
+        colCut.addView(etCut);
+
+        LinearLayout colPay = new LinearLayout(this);
+        colPay.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cpLp.leftMargin = dp(10);
+        colPay.setLayoutParams(cpLp);
+        colPay.addView(makeText("Día pago (1-31):", 12, theme.ink2, true));
+        final EditText etPay = new EditText(this);
+        etPay.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etPay.setText(String.valueOf(existingCard != null ? existingCard.optInt("diaPago", 5) : 5));
+        colPay.addView(etPay);
+
+        daysRow.addView(colCut);
+        daysRow.addView(colPay);
+        box.addView(daysRow);
+
+        new AlertDialog.Builder(this)
+                .setTitle(existingCard == null ? "Agregar tarjeta de crédito" : "Editar tarjeta")
+                .setView(sv)
+                .setPositiveButton("Guardar tarjeta", (d, w) -> {
+                    String name = etName.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Ingresa el nombre de la tarjeta", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    double limit = parseSafeDouble(etLimit.getText().toString());
+                    double debt = parseSafeDouble(etDebt.getText().toString());
+                    String dueRaw = etDue.getText().toString().trim();
+                    double due = dueRaw.isEmpty() ? debt : parseSafeDouble(dueRaw);
+                    int cutoff = Math.max(1, Math.min(31, (int) Math.round(parseSafeDouble(etCut.getText().toString()))));
+                    int payDay = Math.max(1, Math.min(31, (int) Math.round(parseSafeDouble(etPay.getText().toString()))));
+                    String id = existingCard != null ? existingCard.optString("id", "") : "";
+                    sendUpsertCreditCard(id, name, limit, debt, due, cutoff, payDay);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void sendUpsertCreditCard(final String id, final String name, final double limit,
+                                      final double debt, final double due, final int cutoffDay, final int paymentDay) {
+        final String sheet = currentState != null ? currentState.optString("activeSheet", "auto") : "auto";
+        tvSubtitle.setText("Guardando tarjeta...");
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", "upsertCreditCard");
+                payload.put("sheet", sheet);
+                if (!TextUtils.isEmpty(id)) payload.put("id", id);
+                payload.put("name", name);
+                payload.put("creditLimit", limit);
+                payload.put("currentDebt", debt);
+                payload.put("statementDue", due);
+                payload.put("cutoffDay", cutoffDay);
+                payload.put("paymentDay", paymentDay);
+                final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
+                mainHandler.post(() -> {
+                    if (res.optBoolean("ok", false)) {
+                        currentState = res;
+                        renderState();
+                        Toast.makeText(MainActivity.this,
+                                res.optString("message", "Tarjeta " + name + " guardada ✓"), Toast.LENGTH_SHORT).show();
+                    } else {
+                        renderState();
+                        Toast.makeText(MainActivity.this, res.optString("error", "Error al guardar tarjeta"), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (final Exception e) {
+                mainHandler.post(() -> {
+                    renderState();
+                    Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void showConfigDialog() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(10));
+        sv.addView(box);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        // 1. Sección: Cuenta personal (Multiusuario Cloud)
+        box.addView(makeMonoLabel("CUENTA PERSONAL · MULTIUSUARIO"));
+        LinearLayout accCard = makeCard(theme.surface2, theme.line, 16);
+        setTopMargin(accCard, 6);
+
+        if (FinanceStore.hasCloudSession(this)) {
+            String email = FinanceStore.getCloudUserEmail(this);
+            String name = FinanceStore.getCloudUserName(this);
+            accCard.addView(makeText(!TextUtils.isEmpty(name) ? name : "Cuenta Google conectada", 14, theme.ink, true));
+            if (!TextUtils.isEmpty(email)) {
+                TextView emTv = makeText(email, 12, theme.positive, false);
+                emTv.setPadding(0, dp(2), 0, 0);
+                accCard.addView(emTv);
+            }
+
+            LinearLayout accBtns = new LinearLayout(this);
+            accBtns.setOrientation(LinearLayout.HORIZONTAL);
+            setTopMargin(accBtns, 10);
+
+            TextView btnWizard = makePill("Asistente inicial (5 pasos)", theme.primarySoft, theme.primary, theme.alphaColor(theme.primary, 90));
+            btnWizard.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                OnboardingWizard.show(MainActivity.this, currentState, updatedState -> {
+                    currentState = updatedState;
+                    renderState();
+                });
+            });
+            accBtns.addView(btnWizard);
+
+            TextView btnLogout = makePill("Cerrar sesión", theme.negativeSoft, theme.negative, Color.TRANSPARENT);
+            setLeftMargin(btnLogout, 8);
+            btnLogout.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Cerrar sesión")
+                        .setMessage("Se limpiará la caché local de este dispositivo. Tus datos siguen seguros en tu cuenta en la nube.")
+                        .setPositiveButton("Cerrar sesión", (d2, w2) -> {
+                            FinanceStore.signOutCloud(MainActivity.this);
+                            currentState = FinanceStore.getCachedOrDemoJson(MainActivity.this);
+                            renderState();
+                            Toast.makeText(MainActivity.this, "Sesión cerrada", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Cancelar", null)
+                        .show();
+            });
+            accBtns.addView(btnLogout);
+
+            HorizontalScrollView accBtnScroll = new HorizontalScrollView(this);
+            accBtnScroll.setHorizontalScrollBarEnabled(false);
+            accBtnScroll.addView(accBtns);
+            accCard.addView(accBtnScroll);
+
+            TextView btnReset = makeText("Restablecer mis datos en la nube...", 11.5f, theme.muted, false);
+            btnReset.setPadding(0, dp(10), 0, 0);
+            btnReset.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                confirmResetCloudAccount();
+            });
+            accCard.addView(btnReset);
+        } else {
+            accCard.addView(makeText("Espacio privado en la nube", 13.5f, theme.ink, true));
+            TextView sub = makeText("Inicia sesión con tu cuenta de Google para aislar y sincronizar tus finanzas sin configurar hojas de cálculo.", 12, theme.muted, false);
+            sub.setPadding(0, dp(3), 0, dp(10));
+            accCard.addView(sub);
+
+            TextView btnSign = makePill("Iniciar sesión con Google", theme.primary, theme.onPrimary, Color.TRANSPARENT);
+            btnSign.setGravity(Gravity.CENTER);
+            btnSign.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                startGoogleSignIn();
+            });
+            accCard.addView(btnSign);
+        }
+        box.addView(accCard);
+
+        // 2. Sección: Seguridad y Privacidad
+        TextView secHdr = makeMonoLabel("SEGURIDAD Y PRIVACIDAD");
+        secHdr.setPadding(0, dp(14), 0, 0);
+        box.addView(secHdr);
+
+        LinearLayout secCard = makeCard(theme.surface2, theme.line, 16);
+        setTopMargin(secCard, 6);
+
+        LinearLayout lockRow = new LinearLayout(this);
+        lockRow.setOrientation(LinearLayout.HORIZONTAL);
+        lockRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView lockLbl = makeText("Bloqueo con huella / PIN del teléfono", 13, theme.ink, false);
+        lockLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch swLock = new Switch(this);
+        swLock.setChecked(FinanceStore.isAppLockEnabled(this));
+        swLock.setOnCheckedChangeListener((btn, checked) -> {
+            if (checked) {
+                KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+                if (km == null || !km.isKeyguardSecure()) {
+                    btn.setChecked(false);
+                    Toast.makeText(this, "Activa primero un PIN o huella en los Ajustes de tu teléfono.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
+            FinanceStore.setAppLockEnabled(this, checked);
+            markUnlockedNow();
+        });
+        lockRow.addView(lockLbl);
+        lockRow.addView(swLock);
+        secCard.addView(lockRow);
+
+        LinearLayout hideRow = new LinearLayout(this);
+        hideRow.setOrientation(LinearLayout.HORIZONTAL);
+        hideRow.setGravity(Gravity.CENTER_VERTICAL);
+        setTopMargin(hideRow, 10);
+        TextView hideLbl = makeText("Ocultar pantalla en apps recientes", 13, theme.ink, false);
+        hideLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch swHide = new Switch(this);
+        swHide.setChecked(FinanceStore.isHideRecentsEnabled(this));
+        swHide.setOnCheckedChangeListener((btn, checked) -> {
+            FinanceStore.setHideRecentsEnabled(this, checked);
+            applyWindowPrivacyFlags();
+        });
+        hideRow.addView(hideLbl);
+        hideRow.addView(swHide);
+        secCard.addView(hideRow);
+
+        TextView btnPrivacy = makeText("Ver Política de Privacidad ↗", 12, theme.primary, true);
+        btnPrivacy.setPadding(0, dp(10), 0, 0);
+        btnPrivacy.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(FinanceStore.getCloudPortalUrl(this) + "/privacy")));
+            } catch (Exception ignored) {
+            }
+        });
+        secCard.addView(btnPrivacy);
+        box.addView(secCard);
+
+        // 3. Sección: Tema Norte
+        TextView tvThemeLbl = makeMonoLabel("TEMA DE LA APP");
+        tvThemeLbl.setPadding(0, dp(14), 0, 0);
         box.addView(tvThemeLbl);
 
         final String[] currentMode = new String[]{FinanceStore.getThemeMode(this)};
         final LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setPadding(0, dp(6), 0, dp(4));
+        modeRow.setPadding(0, dp(6), 0, dp(2));
         final String[] keys = new String[]{"dark", "light", "system"};
         final String[] labels = new String[]{"Oscuro", "Claro", "Sistema"};
         final TextView[] modeBtns = new TextView[3];
@@ -2146,34 +2725,167 @@ public class MainActivity extends Activity {
         }
         box.addView(modeRow);
 
-        TextView tvVersion = new TextView(this);
-        tvVersion.setText("Versión instalada: " + getAppVersionLabel());
-        tvVersion.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tvVersion.setTextColor(theme.muted);
-        tvVersion.setPadding(0, dp(12), 0, 0);
-        box.addView(tvVersion);
+        // 4. Sección: Actualizaciones y Versión (OTA)
+        TextView updHdr = makeMonoLabel("ACTUALIZACIONES Y VERSIÓN");
+        updHdr.setPadding(0, dp(14), 0, 0);
+        box.addView(updHdr);
 
-        new AlertDialog.Builder(this)
-                .setTitle("Configuración")
-                .setView(box)
+        LinearLayout updCard = makeCard(theme.surface2, theme.line, 16);
+        setTopMargin(updCard, 6);
+        updCard.setOrientation(LinearLayout.HORIZONTAL);
+        updCard.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout verCol = new LinearLayout(this);
+        verCol.setOrientation(LinearLayout.VERTICAL);
+        verCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        verCol.addView(makeText("Versión instalada", 12, theme.muted, false));
+        TextView tvVer = makeText(getAppVersionLabel(), 13.5f, theme.ink, true);
+        NorteTheme.applyTabular(tvVer);
+        verCol.addView(tvVer);
+        updCard.addView(verCol);
+
+        TextView btnCheckUpd = makePill("Buscar actualización", theme.primarySoft, theme.primary, theme.alphaColor(theme.primary, 90));
+        btnCheckUpd.setOnClickListener(v -> checkForAppUpdate(true));
+        updCard.addView(btnCheckUpd);
+        box.addView(updCard);
+
+        // 5. Sección colapsable: Conexión avanzada a Google Sheet (/exec opcional)
+        final String existingUrl = FinanceStore.getScriptUrl(this);
+        final boolean initiallyExpanded = !existingUrl.isEmpty() && !FinanceStore.hasCloudSession(this);
+
+        final TextView advToggle = makeText(
+                initiallyExpanded
+                        ? "▾ Conexión avanzada a Google Sheet (/exec opcional)"
+                        : "▸ Conexión avanzada a Google Sheet (/exec opcional)",
+                12.5f, theme.muted, true);
+        advToggle.setPadding(0, dp(14), 0, dp(6));
+        box.addView(advToggle);
+
+        final LinearLayout advBox = makeCard(theme.surface2, theme.line, 16);
+        advBox.setVisibility(initiallyExpanded ? View.VISIBLE : View.GONE);
+        advBox.addView(makeText("Opcional: si no usas cuenta Cloud y prefieres conectar tu propio Apps Script (Code.gs):", 11.5f, theme.muted, false));
+
+        final EditText etUrl = new EditText(this);
+        etUrl.setHint("https://script.google.com/macros/s/.../exec");
+        etUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        etUrl.setText(existingUrl);
+        advBox.addView(etUrl);
+
+        final EditText etToken = new EditText(this);
+        etToken.setHint("PIN opcional (vacío si no usas)");
+        etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etToken.setText(FinanceStore.getApiToken(this));
+        advBox.addView(etToken);
+        box.addView(advBox);
+
+        advToggle.setOnClickListener(v -> {
+            boolean show = advBox.getVisibility() != View.VISIBLE;
+            advBox.setVisibility(show ? View.VISIBLE : View.GONE);
+            advToggle.setText((show ? "▾ " : "▸ ") + "Conexión avanzada a Google Sheet (/exec opcional)");
+        });
+
+        holder[0] = new AlertDialog.Builder(this)
+                .setTitle("Ajustes")
+                .setView(sv)
                 .setPositiveButton("Guardar", (d, w) -> {
                     String prevMode = FinanceStore.getThemeMode(this);
                     FinanceStore.setThemeMode(this, currentMode[0]);
                     String url = etUrl.getText().toString().trim();
                     String token = etToken.getText().toString().trim();
+                    String prevUrl = FinanceStore.getScriptUrl(this);
                     FinanceStore.saveConfig(this, url, token, "auto");
                     if (!prevMode.equals(currentMode[0])) {
                         FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
                         recreate();
-                    } else if (url.isEmpty()) {
+                    } else if (!FinanceStore.hasCloudSession(this) && !url.isEmpty() && !url.equals(prevUrl)) {
+                        syncFromSheet("auto", true);
+                    } else {
                         FinanzasWidgetProvider.updateAllWidgetsFromCache(this);
                         renderState();
-                    } else {
-                        syncFromSheet("auto", true);
                     }
+                })
+                .setNegativeButton("Cerrar", null)
+                .show();
+    }
+
+    private void confirmResetCloudAccount() {
+        new AlertDialog.Builder(this)
+                .setTitle("Restablecer espacio financiero")
+                .setMessage("¿Seguro que deseas borrar tus movimientos, tarjetas y cuentas actuales en la nube para volver a empezar desde el asistente de 5 pasos?")
+                .setPositiveButton("Sí, restablecer", (d, w) -> {
+                    tvSubtitle.setText("Restableciendo...");
+                    executor.execute(() -> {
+                        try {
+                            JSONObject payload = new JSONObject().put("action", "resetAccount");
+                            final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
+                            FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
+                            mainHandler.post(() -> {
+                                if (res.optBoolean("ok", false)) {
+                                    currentState = res;
+                                    onboardingShownThisSession = true;
+                                    renderState();
+                                    Toast.makeText(MainActivity.this, "Datos restablecidos ✓", Toast.LENGTH_SHORT).show();
+                                    OnboardingWizard.show(MainActivity.this, currentState, updated -> {
+                                        currentState = updated;
+                                        renderState();
+                                    });
+                                } else {
+                                    Toast.makeText(MainActivity.this, res.optString("error", "No se pudo restablecer"), Toast.LENGTH_LONG).show();
+                                }
+                            });
+                        } catch (final Exception e) {
+                            mainHandler.post(() -> Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
+    }
+
+    private void checkForAppUpdate(final boolean manual) {
+        if (manual) {
+            Toast.makeText(this, "Buscando actualizaciones...", Toast.LENGTH_SHORT).show();
+        }
+        final int localCode = getLocalVersionCode();
+        final android.content.Context appCtx = getApplicationContext();
+        executor.execute(() -> {
+            try {
+                final JSONObject rel = FinanceStore.checkAppUpdate(appCtx);
+                final int remoteCode = rel.optInt("versionCode", 0);
+                final String remoteName = rel.optString("versionName", "");
+                final String apkUrl = rel.optString("apkUrl", "");
+                final String notes = rel.optString("releaseNotes", "");
+                mainHandler.post(() -> {
+                    if (isFinishing()) return;
+                    if (remoteCode > localCode && !apkUrl.isEmpty()) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Actualización disponible · v" + remoteName)
+                                .setMessage((notes.isEmpty() ? "Hay una nueva versión de Mis Finanzas lista para instalar." : notes)
+                                        + "\n\nVersión instalada: " + getAppVersionLabel()
+                                        + "\nNueva versión: v" + remoteName + " (build " + remoteCode + ")")
+                                .setPositiveButton("Descargar APK", (d, w) -> {
+                                    try {
+                                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)));
+                                    } catch (Exception e) {
+                                        Toast.makeText(MainActivity.this, "No se pudo abrir el enlace de descarga", Toast.LENGTH_LONG).show();
+                                    }
+                                })
+                                .setNegativeButton("Más tarde", null)
+                                .show();
+                    } else if (manual) {
+                        Toast.makeText(MainActivity.this,
+                                "Ya tienes la última versión instalada (" + getAppVersionLabel() + ") ✓",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (final Exception e) {
+                if (manual) {
+                    mainHandler.post(() -> Toast.makeText(MainActivity.this,
+                            "No se pudo verificar actualizaciones: " + e.getMessage(),
+                            Toast.LENGTH_LONG).show());
+                }
+            }
+        });
     }
 
     private void showSheetPickerDialog() {
@@ -2309,7 +3021,15 @@ public class MainActivity extends Activity {
                     if (res.optBoolean("ok", false)) {
                         currentState = res;
                         renderState();
-                        if (showToast) {
+                        if (res.optBoolean("cloudMode", false)
+                                && !res.optBoolean("onboardingCompleted", true)
+                                && !onboardingShownThisSession) {
+                            onboardingShownThisSession = true;
+                            OnboardingWizard.show(MainActivity.this, currentState, updatedState -> {
+                                currentState = updatedState;
+                                renderState();
+                            });
+                        } else if (showToast) {
                             Toast.makeText(MainActivity.this, "Actualizado ✓", Toast.LENGTH_SHORT).show();
                         }
                     } else {
@@ -2333,6 +3053,16 @@ public class MainActivity extends Activity {
         intent.putExtra(FinanzasWidgetProvider.EXTRA_QUICK_ACTION, mode);
         startActivityForResult(intent, REQ_QUICK_CAPTURE);
         overridePendingTransition(0, 0);
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getLocalVersionCode() {
+        try {
+            android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pInfo.versionCode;
+        } catch (Exception e) {
+            return 20;
+        }
     }
 
     @SuppressWarnings("deprecation")

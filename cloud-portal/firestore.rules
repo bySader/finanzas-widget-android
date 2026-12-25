@@ -1,0 +1,224 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection user_profiles (ID: {userId} == request.auth.uid) ->
+//    ownerId: string (required, immutable, 1..128, == userId),
+//    displayName: string (required, 0..120),
+//    currency: string (required, == 'MXN'),
+//    onboardingCompleted: bool (required),
+//    accounts: list (required, size <= 20),
+//    categories: list (required, size <= 30),
+//    investments: list (required, size <= 20),
+//    savingsGoals: list (required, size <= 20),
+//    createdAt: timestamp (required, immutable),
+//    updatedAt: timestamp (required)
+// 2. Collection credit_cards (ID: {cardId}) ->
+//    ownerId: string (required, immutable, 1..128),
+//    name: string (required, 1..80),
+//    creditLimit: number (required, 0..100000000),
+//    availableCredit: number (required, 0..100000000),
+//    currentDebt: number (required, 0..100000000),
+//    statementDue: number (required, 0..100000000),
+//    futureBalance: number (required, 0..100000000),
+//    cutoffDay: int (required, 1..31),
+//    paymentDay: int (required, 1..31),
+//    createdAt: timestamp (required, immutable),
+//    updatedAt: timestamp (required)
+// 3. Collection transactions (ID: {txId}) ->
+//    ownerId: string (required, immutable, 1..128),
+//    tipo: string (required, 'gasto' or 'ingreso'),
+//    monto: number (required, > 0 and <= 100000000),
+//    categoria: string (required, 1..80),
+//    descripcion: string (required, 1..200),
+//    metodoPago: string (required, 1..80),
+//    tarjetaAbono: string (required, 0..80),
+//    fechaIso: string (required, YYYY-MM-DD),
+//    monthKey: string (required, YYYY-MM),
+//    createdAt: timestamp (required, immutable)
+//
+// Access Matrix:
+// - user_profiles/{userId}: get/list/create/update/delete strictly by owner (request.auth.uid == userId and ownerId == request.auth.uid); ownerId & createdAt immutable.
+// - credit_cards/{cardId}: get/list/update/delete strictly where resource.data.ownerId == request.auth.uid; create where request.resource.data.ownerId == request.auth.uid; ownerId & createdAt immutable.
+// - transactions/{txId}: get/list/update/delete strictly where resource.data.ownerId == request.auth.uid; create where request.resource.data.ownerId == request.auth.uid; ownerId & createdAt immutable.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidBoundedAmount(val) {
+      return val is number && val >= 0 && val <= 100000000;
+    }
+
+    function isValidUserProfile(data) {
+      let allowed = [
+        'ownerId',
+        'displayName',
+        'currency',
+        'onboardingCompleted',
+        'accounts',
+        'categories',
+        'investments',
+        'savingsGoals',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.currency is string
+        && data.currency == 'MXN'
+        && data.onboardingCompleted is bool
+        && data.accounts is list
+        && data.accounts.size() <= 20
+        && data.categories is list
+        && data.categories.size() <= 30
+        && data.investments is list
+        && data.investments.size() <= 20
+        && data.savingsGoals is list
+        && data.savingsGoals.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreditCard(data) {
+      let allowed = [
+        'ownerId',
+        'name',
+        'creditLimit',
+        'availableCredit',
+        'currentDebt',
+        'statementDue',
+        'futureBalance',
+        'cutoffDay',
+        'paymentDay',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && isValidBoundedAmount(data.creditLimit)
+        && isValidBoundedAmount(data.availableCredit)
+        && isValidBoundedAmount(data.currentDebt)
+        && isValidBoundedAmount(data.statementDue)
+        && isValidBoundedAmount(data.futureBalance)
+        && data.cutoffDay is number
+        && data.cutoffDay >= 1
+        && data.cutoffDay <= 31
+        && data.paymentDay is number
+        && data.paymentDay >= 1
+        && data.paymentDay <= 31
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      let allowed = [
+        'ownerId',
+        'tipo',
+        'monto',
+        'categoria',
+        'descripcion',
+        'metodoPago',
+        'tarjetaAbono',
+        'fechaIso',
+        'monthKey',
+        'createdAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.tipo is string
+        && (data.tipo == 'gasto' || data.tipo == 'ingreso')
+        && data.monto is number
+        && data.monto > 0
+        && data.monto <= 100000000
+        && data.categoria is string
+        && data.categoria.size() >= 1
+        && data.categoria.size() <= 80
+        && data.descripcion is string
+        && data.descripcion.size() >= 1
+        && data.descripcion.size() <= 200
+        && data.metodoPago is string
+        && data.metodoPago.size() >= 1
+        && data.metodoPago.size() <= 80
+        && data.tarjetaAbono is string
+        && data.tarjetaAbono.size() <= 80
+        && data.fechaIso is string
+        && data.fechaIso.size() == 10
+        && data.fechaIso.matches("^\\d{4}-\\d{2}-\\d{2}$")
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches("^\\d{4}-\\d{2}$")
+        && data.createdAt is timestamp;
+    }
+
+    match /user_profiles/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId)
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidUserProfile(request.resource.data);
+      allow delete: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /credit_cards/{cardId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidCreditCard(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidCreditCard(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /transactions/{txId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidTransaction(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidTransaction(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

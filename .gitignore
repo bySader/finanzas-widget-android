@@ -4,3 +4,6 @@
 *.idsig
 android-app/build/
 MisFinanzasWidget.apk
+
+# Configuración local Firebase (servida en runtime por Cloud Run)
+firebase-applet-config.json

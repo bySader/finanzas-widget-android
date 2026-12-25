@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.animation.AlphaAnimation;
 import android.view.animation.Animation;
 import android.view.animation.DecelerateInterpolator;
@@ -85,6 +86,9 @@ public class QuickCaptureActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (FinanceStore.isHideRecentsEnabled(this)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         theme = NorteTheme.of(this);
         state = FinanceStore.getCachedOrDemoJson(this);
 
@@ -787,7 +791,9 @@ public class QuickCaptureActivity extends Activity {
                             FinanceStore.removePendingDetection(getApplicationContext(), pendingDetectionId);
                         }
                         String label;
-                        if (isCardPayExpense) {
+                        if (res.optBoolean("offlineQueued", false)) {
+                            label = res.optString("message", "Guardado sin conexión · Se sincronizará automáticamente");
+                        } else if (isCardPayExpense) {
                             label = "Abono " + FinanceStore.formatMxn(finalMonto) + " a " + selectedTargetCard + " ✓";
                         } else if (isDirectCardAbono) {
                             label = "Abono directo " + FinanceStore.formatMxn(finalMonto) + " a " + selectedMethod + " ✓";

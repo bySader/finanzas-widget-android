@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Finance Profile",
+      "description": "Per-user finance configuration, onboarding status, liquid accounts, budget categories, investments, and savings goals.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name chosen by the user.",
+          "maxLength": 120
+        },
+        "currency": {
+          "type": "string",
+          "description": "ISO currency code (MXN).",
+          "maxLength": 3,
+          "pattern": "^MXN$"
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the 5-step initial setup wizard has been completed."
+        },
+        "accounts": {
+          "type": "array",
+          "description": "Liquid accounts (Nomina, Efectivo, Vales, etc.) with balances (max 20)."
+        },
+        "categories": {
+          "type": "array",
+          "description": "Expense categories and monthly budget limits (max 30)."
+        },
+        "investments": {
+          "type": "array",
+          "description": "Investment instruments (Cetes, GBM, Nu, etc.) with base balance and annual yield % (max 20)."
+        },
+        "savingsGoals": {
+          "type": "array",
+          "description": "Personal savings goals with current and target amounts (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Firestore server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "currency",
+        "onboardingCompleted",
+        "accounts",
+        "categories",
+        "investments",
+        "savingsGoals",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CreditCard": {
+      "title": "Credit Card Account",
+      "description": "Per-user credit card with credit limit, available credit, current debt, statement due, cutoff day, and payment day.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the card owner.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Card display name (e.g. Banorte Clasica, AMEX).",
+          "maxLength": 80
+        },
+        "creditLimit": {
+          "type": "number",
+          "description": "Total credit line in MXN."
+        },
+        "availableCredit": {
+          "type": "number",
+          "description": "Available credit remaining in MXN."
+        },
+        "currentDebt": {
+          "type": "number",
+          "description": "Current total balance / final debt in MXN."
+        },
+        "statementDue": {
+          "type": "number",
+          "description": "No-interest payment due for current cycle in MXN."
+        },
+        "futureBalance": {
+          "type": "number",
+          "description": "Deferred / future balance in MXN."
+        },
+        "cutoffDay": {
+          "type": "integer",
+          "description": "Monthly statement cutoff day (1-31)."
+        },
+        "paymentDay": {
+          "type": "integer",
+          "description": "Monthly payment due day (1-31)."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "creditLimit",
+        "availableCredit",
+        "currentDebt",
+        "statementDue",
+        "futureBalance",
+        "cutoffDay",
+        "paymentDay",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Financial Movement",
+      "description": "Per-user expense, income, or credit card payment movement.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the movement owner.",
+          "maxLength": 128
+        },
+        "tipo": {
+          "type": "string",
+          "description": "Movement type: gasto or ingreso.",
+          "maxLength": 10,
+          "pattern": "^(gasto|ingreso)$"
+        },
+        "monto": {
+          "type": "number",
+          "description": "Positive monetary amount in MXN."
+        },
+        "categoria": {
+          "type": "string",
+          "description": "Category name.",
+          "maxLength": 80
+        },
+        "descripcion": {
+          "type": "string",
+          "description": "Movement description or merchant.",
+          "maxLength": 200
+        },
+        "metodoPago": {
+          "type": "string",
+          "description": "Payment account/card or income destination.",
+          "maxLength": 80
+        },
+        "tarjetaAbono": {
+          "type": "string",
+          "description": "Target credit card name when paying off a card, else empty string.",
+          "maxLength": 80
+        },
+        "fechaIso": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD.",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "monthKey": {
+          "type": "string",
+          "description": "Month partition key YYYY-MM.",
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "tipo",
+        "monto",
+        "categoria",
+        "descripcion",
+        "metodoPago",
+        "tarjetaAbono",
+        "fechaIso",
+        "monthKey",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/user_profiles/{userId}": {
+      "schema": "UserProfile",
+      "description": "Strict per-user profile, onboarding state, accounts, categories, investments, and savings goals."
+    },
+    "/credit_cards/{cardId}": {
+      "schema": "CreditCard",
+      "description": "Strict per-user credit cards isolated by ownerId."
+    },
+    "/transactions/{txId}": {
+      "schema": "Transaction",
+      "description": "Strict per-user financial movements isolated by ownerId."
+    }
+  }
+}
