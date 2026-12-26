@@ -923,6 +923,7 @@ public class OnboardingWizard {
         lockRow.addView(lockCol);
 
         Switch swLock = new Switch(activity);
+        styleSwitch(swLock);
         swLock.setChecked(FinanceStore.isAppLockEnabled(activity));
         swLock.setOnCheckedChangeListener((CompoundButton buttonView, boolean isChecked) -> {
             if (isChecked) {
@@ -953,6 +954,7 @@ public class OnboardingWizard {
         hideRow.addView(hideCol);
 
         Switch swHide = new Switch(activity);
+        styleSwitch(swHide);
         swHide.setChecked(FinanceStore.isHideRecentsEnabled(activity));
         swHide.setOnCheckedChangeListener((buttonView, isChecked) -> {
             FinanceStore.setHideRecentsEnabled(activity, isChecked);
@@ -1262,6 +1264,8 @@ public class OnboardingWizard {
 
     private TextView makePill(String text, int bg, int fg, int stroke) {
         TextView tv = makeText(text, 12, fg, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         tv.setPadding(dp(12), dp(7), dp(12), dp(7));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bg);
@@ -1271,6 +1275,18 @@ public class OnboardingWizard {
         }
         tv.setBackground(gd);
         return tv;
+    }
+
+    private void styleSwitch(Switch sw) {
+        if (sw == null || android.os.Build.VERSION.SDK_INT < 23) return;
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}
+        };
+        sw.setThumbTintList(new android.content.res.ColorStateList(
+                states, new int[]{theme.primary, theme.muted}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(
+                states, new int[]{theme.alphaColor(theme.primary, 110), theme.lineStrong}));
     }
 
     private TextView makeMono(String text) {

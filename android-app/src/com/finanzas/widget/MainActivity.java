@@ -151,9 +151,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        theme = NorteTheme.of(this);
+        setTheme(theme.dark
+                ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
         applyWindowPrivacyFlags();
-        theme = NorteTheme.of(this);
         theme.applySystemBars(getWindow());
 
         currentState = FinanceStore.getCachedOrDemoJson(this);
@@ -489,7 +492,7 @@ public class MainActivity extends Activity {
         lockOverlay.setOrientation(LinearLayout.VERTICAL);
         lockOverlay.setGravity(Gravity.CENTER);
         lockOverlay.setBackgroundColor(theme.bg);
-        lockOverlay.setPadding(dp(28), dp(28), dp(28), dp(28));
+        lockOverlay.setPadding(dp(26), dp(28), dp(26), dp(28));
         lockOverlay.setClickable(true);
         lockOverlay.setFocusable(true);
         lockOverlay.setLayoutParams(new FrameLayout.LayoutParams(
@@ -498,9 +501,15 @@ public class MainActivity extends Activity {
         LinearLayout lockCard = makeCard(theme.surface, theme.line, 24);
         lockCard.setGravity(Gravity.CENTER_HORIZONTAL);
         lockCard.setPadding(dp(24), dp(28), dp(24), dp(26));
+        LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lcLp.gravity = Gravity.CENTER;
+        lockCard.setLayoutParams(lcLp);
 
         FrameLayout lockBadge = new FrameLayout(this);
-        lockBadge.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        lbLp.gravity = Gravity.CENTER_HORIZONTAL;
+        lockBadge.setLayoutParams(lbLp);
         GradientDrawable lbBg = new GradientDrawable();
         lbBg.setCornerRadius(dp(18));
         lbBg.setColor(theme.primarySoft);
@@ -514,16 +523,30 @@ public class MainActivity extends Activity {
 
         TextView lockTitle = makeText("Mis Finanzas bloqueado", 19, theme.ink, true);
         lockTitle.setGravity(Gravity.CENTER);
+        lockTitle.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        lockTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         lockTitle.setPadding(0, dp(14), 0, dp(6));
         lockCard.addView(lockTitle);
 
         TextView lockSub = makeText("Tu espacio financiero está protegido con la huella o PIN de tu dispositivo.", 13, theme.muted, false);
         lockSub.setGravity(Gravity.CENTER);
-        lockSub.setPadding(0, 0, 0, dp(18));
+        lockSub.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        lockSub.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        lockSub.setPadding(0, 0, 0, dp(20));
         lockCard.addView(lockSub);
 
         TextView btnUnlock = makePill("Desbloquear", theme.primary, theme.onPrimary, Color.TRANSPARENT);
-        btnUnlock.setPadding(dp(26), dp(12), dp(26), dp(12));
+        btnUnlock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btnUnlock.setGravity(Gravity.CENTER);
+        btnUnlock.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        btnUnlock.setMinWidth(dp(190));
+        btnUnlock.setPadding(dp(28), dp(12), dp(28), dp(12));
+        LinearLayout.LayoutParams unlockLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        unlockLp.gravity = Gravity.CENTER_HORIZONTAL;
+        btnUnlock.setLayoutParams(unlockLp);
         btnUnlock.setOnClickListener(v -> {
             lockCancelledByUser = false;
             promptDeviceUnlock();
@@ -543,11 +566,31 @@ public class MainActivity extends Activity {
 
         // Setup Banner (when not signed in / configured yet)
         setupBanner = makeCard(theme.primarySoft, theme.alphaColor(theme.primary, 110), 18);
+        setupBanner.setGravity(Gravity.CENTER_HORIZONTAL);
         setupBanner.setOnClickListener(v -> startGoogleSignIn());
-        setupBanner.addView(makeText("Inicia sesión para crear tu espacio privado", 13.5f, theme.primary, true));
+        TextView sbTitle = makeText("Inicia sesión para crear tu espacio privado", 13.5f, theme.primary, true);
+        sbTitle.setGravity(Gravity.CENTER);
+        sbTitle.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        sbTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setupBanner.addView(sbTitle);
         TextView bd = makeText("Conecta tu cuenta de Google en 1 toque y configura tu liquidez, presupuesto, créditos e inversiones.", 12, theme.ink2, false);
-        bd.setPadding(0, dp(3), 0, 0);
+        bd.setGravity(Gravity.CENTER);
+        bd.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        bd.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bd.setPadding(0, dp(4), 0, dp(10));
         setupBanner.addView(bd);
+        TextView sbBtn = makePill("Continuar con Google", theme.primary, theme.onPrimary, Color.TRANSPARENT);
+        sbBtn.setGravity(Gravity.CENTER);
+        sbBtn.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        sbBtn.setPadding(dp(20), dp(9), dp(20), dp(9));
+        LinearLayout.LayoutParams sbBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbBtnLp.gravity = Gravity.CENTER_HORIZONTAL;
+        sbBtn.setLayoutParams(sbBtnLp);
+        sbBtn.setOnClickListener(v -> startGoogleSignIn());
+        setupBanner.addView(sbBtn);
         wrap.addView(setupBanner);
 
         // 1. Hero Balance Card (--hero, radius 22dp)
@@ -654,15 +697,16 @@ public class MainActivity extends Activity {
         insTextCol.setOrientation(LinearLayout.VERTICAL);
         insTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvInsightTitle = makeText("Todo en orden este mes", 13.5f, theme.ink, true);
-        tvInsightSub = makeText("Sincroniza para analizar tu ritmo.", 12, theme.muted, false);
+        tvInsightSub = makeText("Desliza hacia abajo para actualizar tu ritmo.", 12, theme.muted, false);
         insTextCol.addView(tvInsightTitle);
         insTextCol.addView(tvInsightSub);
         insightCard.addView(insTextCol);
         wrap.addView(insightCard);
 
-        // 3. 4 Quick Actions Grid (48x48dp, radius 14dp, --primary-soft)
+        // 3. 3 Key Quick Actions Grid (Gasto | Ingreso | Alertas — centered 50x50dp tiles)
         LinearLayout quickGrid = new LinearLayout(this);
         quickGrid.setOrientation(LinearLayout.HORIZONTAL);
+        quickGrid.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams qgLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qgLp.topMargin = dp(14);
@@ -671,13 +715,6 @@ public class MainActivity extends Activity {
         quickGrid.addView(makeQuickAction("Gasto", R.drawable.ic_norte_minus, false, v -> openQuickCapture("gasto")));
         quickGrid.addView(makeQuickAction("Ingreso", R.drawable.ic_norte_plus, false, v -> openQuickCapture("ingreso")));
         quickGrid.addView(makeQuickAction("Alertas", R.drawable.ic_norte_bell, true, v -> showNotificationsPanelDialog()));
-        quickGrid.addView(makeQuickAction("Sync", R.drawable.ic_norte_refresh, false, v -> {
-            if (!FinanceStore.isConfigured(this)) {
-                showConfigDialog();
-            } else {
-                syncFromSheet(null, true);
-            }
-        }));
         wrap.addView(quickGrid);
 
         // 4. Ritmo del mes card (10dp progress bar)
@@ -1252,24 +1289,35 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
 
-        final EditText etName = new EditText(this);
-        etName.setHint("Nombre de la meta (ej. Viaje, Fondo)");
-        if (existing != null) etName.setText(existing.optString("nombre", ""));
+        box.addView(makeText("Nombre de la meta:", 12, theme.ink2, true));
+        final EditText etName = makeDialogInput(
+                "Nombre de la meta (ej. Viaje, Fondo)",
+                existing != null ? existing.optString("nombre", "") : "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                true);
         box.addView(etName);
 
-        final EditText etActual = new EditText(this);
-        etActual.setHint("Monto ahorrado actual");
-        etActual.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (existing != null) etActual.setText(String.format(Locale.US, "%.0f", existing.optDouble("actual", 0)));
+        TextView lblAct = makeText("Monto ahorrado actual ($ MXN):", 12, theme.ink2, true);
+        lblAct.setPadding(0, dp(8), 0, 0);
+        box.addView(lblAct);
+        final EditText etActual = makeDialogInput(
+                "0",
+                existing != null ? String.format(Locale.US, "%.0f", existing.optDouble("actual", 0)) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etActual);
 
-        final EditText etMeta = new EditText(this);
-        etMeta.setHint("Monto objetivo");
-        etMeta.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (existing != null) etMeta.setText(String.format(Locale.US, "%.0f", existing.optDouble("meta", 10000)));
+        TextView lblMeta = makeText("Monto objetivo ($ MXN):", 12, theme.ink2, true);
+        lblMeta.setPadding(0, dp(8), 0, 0);
+        box.addView(lblMeta);
+        final EditText etMeta = makeDialogInput(
+                "10000",
+                existing != null ? String.format(Locale.US, "%.0f", existing.optDouble("meta", 10000)) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etMeta);
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
+        AlertDialog.Builder b = makeDialogBuilder()
                 .setTitle(existing == null ? "Nueva meta de ahorro" : "Editar meta")
                 .setView(box)
                 .setPositiveButton("Guardar", (d, w) -> {
@@ -1307,7 +1355,7 @@ public class MainActivity extends Activity {
                 syncSavingsGoalsIfCloud(next);
             });
         }
-        b.show();
+        showStyledDialog(b);
     }
 
     private void syncSavingsGoalsIfCloud(final JSONArray goals) {
@@ -1667,10 +1715,11 @@ public class MainActivity extends Activity {
         NorteTheme.applyTabular(summary);
         box.addView(summary);
 
-        final EditText etMonto = new EditText(this);
-        etMonto.setHint("Monto del abono o pago");
-        etMonto.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (sFecha > 0) etMonto.setText(String.format(Locale.US, "%.2f", sFecha));
+        final EditText etMonto = makeDialogInput(
+                "Monto del abono o pago",
+                sFecha > 0 ? String.format(Locale.US, "%.2f", sFecha) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etMonto);
 
         // Quick amount chips
@@ -1734,7 +1783,7 @@ public class MainActivity extends Activity {
         oScroll.addView(origRow);
         box.addView(oScroll);
 
-        new AlertDialog.Builder(this)
+        showStyledDialog(makeDialogBuilder()
                 .setTitle("Abonar a " + nombre)
                 .setView(sv)
                 .setPositiveButton("Aplicar abono", (d, w) -> {
@@ -1745,8 +1794,7 @@ public class MainActivity extends Activity {
                     }
                     sendCreditPayment(nombre, val, selectedOrigen[0]);
                 })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setNegativeButton("Cancelar", null));
     }
 
     private void sendCreditPayment(final String tarjeta, final double monto, final String origen) {
@@ -2112,12 +2160,11 @@ public class MainActivity extends Activity {
         box.setPadding(dp(18), dp(14), dp(18), dp(10));
         sv.addView(box);
 
-        TextView statusTv = new TextView(this);
-        statusTv.setTypeface(NorteTheme.sansRegular(this));
-        statusTv.setText(enabled
-                ? "Acceso a notificaciones: ACTIVO ✓\nDetecta compras y abonos de tus bancos para confirmar con 1 toque."
-                : "Acceso a notificaciones: DESACTIVADO\nActívalo para detectar compras y abonos automáticamente.");
-        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        TextView statusTv = makeText(
+                enabled
+                        ? "Acceso a notificaciones: ACTIVO ✓\nDetecta compras y abonos de tus bancos para confirmar con 1 toque."
+                        : "Acceso a notificaciones: DESACTIVADO\nActívalo para detectar compras y abonos automáticamente.",
+                12.5f, enabled ? theme.ink : theme.ink2, false);
         box.addView(statusTv);
 
         LinearLayout btnRow = new LinearLayout(this);
@@ -2160,16 +2207,11 @@ public class MainActivity extends Activity {
         box.addView(btnRow);
 
         JSONArray pending = FinanceStore.getPendingDetections(this);
-        TextView pHead = new TextView(this);
-        pHead.setText("\nPendientes por confirmar (" + pending.length() + "):");
-        pHead.setTypeface(NorteTheme.sansSemiBold(this));
-        pHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        TextView pHead = makeText("\nPendientes por confirmar (" + pending.length() + "):", 12.5f, theme.ink, true);
         box.addView(pHead);
 
         if (pending.length() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("No hay movimientos pendientes. Cuando llegue una alerta bancaria (o al tocar 'Escanear actuales') aparecerá aquí.");
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            TextView empty = makeText("No hay movimientos pendientes. Cuando llegue una alerta bancaria (o al tocar 'Escanear actuales') aparecerá aquí.", 12, theme.muted, false);
             empty.setPadding(0, dp(6), 0, dp(4));
             box.addView(empty);
         } else {
@@ -2188,7 +2230,7 @@ public class MainActivity extends Activity {
                         : (ownCardPay ? BankNotificationParser.guessTargetCreditCard(rawCombined) : "");
                 final String pid = item.optString("id", "");
 
-                LinearLayout row = makeCard(theme.surface, theme.line, 16);
+                LinearLayout row = makeCard(theme.surface2, theme.line, 16);
                 row.setPadding(dp(12), dp(10), dp(12), dp(10));
                 setTopMargin(row, 8);
 
@@ -2225,7 +2267,7 @@ public class MainActivity extends Activity {
                 });
                 actions.addView(btnReg);
 
-                TextView btnSkip = makePill("Descartar", theme.surface2, theme.muted, theme.line);
+                TextView btnSkip = makePill("Descartar", theme.surface, theme.muted, theme.line);
                 setLeftMargin(btnSkip, 8);
                 btnSkip.setOnClickListener(v -> {
                     FinanceStore.removePendingDetection(this, pid);
@@ -2239,7 +2281,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
+        AlertDialog.Builder b = makeDialogBuilder()
                 .setTitle("Notificaciones bancarias")
                 .setView(sv)
                 .setNegativeButton("Cerrar", null);
@@ -2249,7 +2291,7 @@ public class MainActivity extends Activity {
                 updateNotifIndicators();
             });
         }
-        holder[0] = b.show();
+        holder[0] = showStyledDialog(b);
     }
 
     private void showInvestmentDialog(final JSONObject existingInv) {
@@ -2271,15 +2313,17 @@ public class MainActivity extends Activity {
             box.addView(note);
         }
 
-        final EditText etName = new EditText(this);
-        etName.setHint("Instrumento (ej. Cetes, GBM, Nu Cajita)");
-        etName.setSingleLine(true);
-        etName.setText(initName.isEmpty() && isSheetOnly ? "Cetes" : initName);
+        final EditText etName = makeDialogInput(
+                "Instrumento (ej. Cetes, GBM, Nu Cajita)",
+                initName.isEmpty() && isSheetOnly ? "Cetes" : initName,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS,
+                true);
 
-        final EditText etRate = new EditText(this);
-        etRate.setHint("Tasa anual % (ej. 9.5)");
-        etRate.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        etRate.setText(String.format(Locale.US, "%.2f", initRate));
+        final EditText etRate = makeDialogInput(
+                "Tasa anual % (ej. 9.5)",
+                String.format(Locale.US, "%.2f", initRate),
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
 
         if (existingInv == null) {
             HorizontalScrollView presetScroll = new HorizontalScrollView(this);
@@ -2319,10 +2363,11 @@ public class MainActivity extends Activity {
         TextView lblBal = makeText("Saldo real actual ($ MXN):", 12, theme.ink2, true);
         lblBal.setPadding(0, dp(8), 0, 0);
         box.addView(lblBal);
-        final EditText etMonto = new EditText(this);
-        etMonto.setHint("0.00");
-        etMonto.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (initProy > 0) etMonto.setText(String.format(Locale.US, "%.2f", initProy));
+        final EditText etMonto = makeDialogInput(
+                "0.00",
+                initProy > 0 ? String.format(Locale.US, "%.2f", initProy) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etMonto);
 
         if (!isSheetOnly) {
@@ -2332,7 +2377,7 @@ public class MainActivity extends Activity {
             box.addView(etRate);
         }
 
-        new AlertDialog.Builder(this)
+        showStyledDialog(makeDialogBuilder()
                 .setTitle(existingInv == null ? "Agregar o ajustar inversión" : ("Actualizar " + initName))
                 .setView(sv)
                 .setPositiveButton("Guardar", (d, w) -> {
@@ -2349,8 +2394,7 @@ public class MainActivity extends Activity {
                     double rate = parseSafeDouble(etRate.getText().toString());
                     sendInvestmentUpdate(cuenta, val, isSheetOnly ? null : rate);
                 })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setNegativeButton("Cancelar", null));
     }
 
     private void sendInvestmentUpdate(final String cuenta, final double monto, final Double annualRatePct) {
@@ -2391,11 +2435,10 @@ public class MainActivity extends Activity {
     private void showUpsertCreditCardDialog(final JSONObject existingCard) {
         boolean isSheetOnly = !FinanceStore.hasCloudSession(this) && !FinanceStore.getScriptUrl(this).isEmpty();
         if (isSheetOnly) {
-            new AlertDialog.Builder(this)
+            showStyledDialog(makeDialogBuilder()
                     .setTitle("Modo Google Sheet")
                     .setMessage("Cuando usas una hoja de cálculo (/exec), tus tarjetas se leen directamente de la pestaña 'Creditos' de tu Google Sheet.\n\nSi deseas agregar y administrar tarjetas desde la app, inicia sesión con tu cuenta de Google en Ajustes.")
-                    .setPositiveButton("Entendido", null)
-                    .show();
+                    .setPositiveButton("Entendido", null));
             return;
         }
 
@@ -2405,10 +2448,11 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
         sv.addView(box);
 
-        final EditText etName = new EditText(this);
-        etName.setHint("Nombre (ej. Banorte Clásica, BBVA, Nu, AMEX)");
-        etName.setSingleLine(true);
-        if (existingCard != null) etName.setText(existingCard.optString("nombre", ""));
+        final EditText etName = makeDialogInput(
+                "Nombre (ej. Banorte Clásica, BBVA, Nu, AMEX)",
+                existingCard != null ? existingCard.optString("nombre", "") : "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS,
+                true);
 
         if (existingCard == null) {
             HorizontalScrollView bankScroll = new HorizontalScrollView(this);
@@ -2434,28 +2478,31 @@ public class MainActivity extends Activity {
         TextView lblLimit = makeText("Línea de crédito ($ MXN):", 12, theme.ink2, true);
         lblLimit.setPadding(0, dp(8), 0, 0);
         box.addView(lblLimit);
-        final EditText etLimit = new EditText(this);
-        etLimit.setHint("25000");
-        etLimit.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (existingCard != null) etLimit.setText(String.format(Locale.US, "%.0f", existingCard.optDouble("lineaCredito", 0)));
+        final EditText etLimit = makeDialogInput(
+                "25000",
+                existingCard != null ? String.format(Locale.US, "%.0f", existingCard.optDouble("lineaCredito", 0)) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etLimit);
 
         TextView lblDebt = makeText("Deuda actual / Saldo final ($ MXN):", 12, theme.ink2, true);
         lblDebt.setPadding(0, dp(8), 0, 0);
         box.addView(lblDebt);
-        final EditText etDebt = new EditText(this);
-        etDebt.setHint("0");
-        etDebt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (existingCard != null) etDebt.setText(String.format(Locale.US, "%.2f", existingCard.optDouble("saldoTotal", 0)));
+        final EditText etDebt = makeDialogInput(
+                "0",
+                existingCard != null ? String.format(Locale.US, "%.2f", existingCard.optDouble("saldoTotal", 0)) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etDebt);
 
         TextView lblDue = makeText("Pago para no generar intereses ($ MXN):", 12, theme.ink2, true);
         lblDue.setPadding(0, dp(8), 0, 0);
         box.addView(lblDue);
-        final EditText etDue = new EditText(this);
-        etDue.setHint("Igual a deuda actual si se deja vacío");
-        etDue.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        if (existingCard != null) etDue.setText(String.format(Locale.US, "%.2f", existingCard.optDouble("saldoFecha", 0)));
+        final EditText etDue = makeDialogInput(
+                "Igual a deuda actual si se deja vacío",
+                existingCard != null ? String.format(Locale.US, "%.2f", existingCard.optDouble("saldoFecha", 0)) : "",
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                true);
         box.addView(etDue);
 
         LinearLayout daysRow = new LinearLayout(this);
@@ -2466,9 +2513,11 @@ public class MainActivity extends Activity {
         colCut.setOrientation(LinearLayout.VERTICAL);
         colCut.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         colCut.addView(makeText("Día corte (1-31):", 12, theme.ink2, true));
-        final EditText etCut = new EditText(this);
-        etCut.setInputType(InputType.TYPE_CLASS_NUMBER);
-        etCut.setText(String.valueOf(existingCard != null ? existingCard.optInt("diaCorte", 15) : 15));
+        final EditText etCut = makeDialogInput(
+                "15",
+                String.valueOf(existingCard != null ? existingCard.optInt("diaCorte", 15) : 15),
+                InputType.TYPE_CLASS_NUMBER,
+                true);
         colCut.addView(etCut);
 
         LinearLayout colPay = new LinearLayout(this);
@@ -2477,16 +2526,18 @@ public class MainActivity extends Activity {
         cpLp.leftMargin = dp(10);
         colPay.setLayoutParams(cpLp);
         colPay.addView(makeText("Día pago (1-31):", 12, theme.ink2, true));
-        final EditText etPay = new EditText(this);
-        etPay.setInputType(InputType.TYPE_CLASS_NUMBER);
-        etPay.setText(String.valueOf(existingCard != null ? existingCard.optInt("diaPago", 5) : 5));
+        final EditText etPay = makeDialogInput(
+                "5",
+                String.valueOf(existingCard != null ? existingCard.optInt("diaPago", 5) : 5),
+                InputType.TYPE_CLASS_NUMBER,
+                true);
         colPay.addView(etPay);
 
         daysRow.addView(colCut);
         daysRow.addView(colPay);
         box.addView(daysRow);
 
-        new AlertDialog.Builder(this)
+        showStyledDialog(makeDialogBuilder()
                 .setTitle(existingCard == null ? "Agregar tarjeta de crédito" : "Editar tarjeta")
                 .setView(sv)
                 .setPositiveButton("Guardar tarjeta", (d, w) -> {
@@ -2504,8 +2555,7 @@ public class MainActivity extends Activity {
                     String id = existingCard != null ? existingCard.optString("id", "") : "";
                     sendUpsertCreditCard(id, name, limit, debt, due, cutoff, payDay);
                 })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setNegativeButton("Cancelar", null));
     }
 
     private void sendUpsertCreditCard(final String id, final String name, final double limit,
@@ -2588,7 +2638,7 @@ public class MainActivity extends Activity {
             setLeftMargin(btnLogout, 8);
             btnLogout.setOnClickListener(v -> {
                 if (holder[0] != null) holder[0].dismiss();
-                new AlertDialog.Builder(MainActivity.this)
+                showStyledDialog(makeDialogBuilder()
                         .setTitle("Cerrar sesión")
                         .setMessage("Se limpiará la caché local de este dispositivo. Tus datos siguen seguros en tu cuenta en la nube.")
                         .setPositiveButton("Cerrar sesión", (d2, w2) -> {
@@ -2597,8 +2647,7 @@ public class MainActivity extends Activity {
                             renderState();
                             Toast.makeText(MainActivity.this, "Sesión cerrada", Toast.LENGTH_SHORT).show();
                         })
-                        .setNegativeButton("Cancelar", null)
-                        .show();
+                        .setNegativeButton("Cancelar", null));
             });
             accBtns.addView(btnLogout);
 
@@ -2622,6 +2671,9 @@ public class MainActivity extends Activity {
 
             TextView btnSign = makePill("Iniciar sesión con Google", theme.primary, theme.onPrimary, Color.TRANSPARENT);
             btnSign.setGravity(Gravity.CENTER);
+            btnSign.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+            btnSign.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             btnSign.setOnClickListener(v -> {
                 if (holder[0] != null) holder[0].dismiss();
                 startGoogleSignIn();
@@ -2644,6 +2696,7 @@ public class MainActivity extends Activity {
         TextView lockLbl = makeText("Bloqueo con huella / PIN del teléfono", 13, theme.ink, false);
         lockLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch swLock = new Switch(this);
+        styleSwitch(swLock);
         swLock.setChecked(FinanceStore.isAppLockEnabled(this));
         swLock.setOnCheckedChangeListener((btn, checked) -> {
             if (checked) {
@@ -2668,6 +2721,7 @@ public class MainActivity extends Activity {
         TextView hideLbl = makeText("Ocultar pantalla en apps recientes", 13, theme.ink, false);
         hideLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch swHide = new Switch(this);
+        styleSwitch(swHide);
         swHide.setChecked(FinanceStore.isHideRecentsEnabled(this));
         swHide.setOnCheckedChangeListener((btn, checked) -> {
             FinanceStore.setHideRecentsEnabled(this, checked);
@@ -2707,7 +2761,9 @@ public class MainActivity extends Activity {
                     keys[i].equals(currentMode[0]) ? theme.primarySoft : theme.surface2,
                     keys[i].equals(currentMode[0]) ? theme.primary : theme.muted,
                     keys[i].equals(currentMode[0]) ? theme.alphaColor(theme.primary, 90) : theme.line);
-            if (i > 0) setLeftMargin(tv, 6);
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) mLp.leftMargin = dp(6);
+            tv.setLayoutParams(mLp);
             tv.setOnClickListener(v -> {
                 currentMode[0] = keys[idx];
                 for (int j = 0; j < 3; j++) {
@@ -2765,16 +2821,18 @@ public class MainActivity extends Activity {
         advBox.setVisibility(initiallyExpanded ? View.VISIBLE : View.GONE);
         advBox.addView(makeText("Opcional: si no usas cuenta Cloud y prefieres conectar tu propio Apps Script (Code.gs):", 11.5f, theme.muted, false));
 
-        final EditText etUrl = new EditText(this);
-        etUrl.setHint("https://script.google.com/macros/s/.../exec");
-        etUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        etUrl.setText(existingUrl);
+        final EditText etUrl = makeDialogInput(
+                "https://script.google.com/macros/s/.../exec",
+                existingUrl,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI,
+                true);
         advBox.addView(etUrl);
 
-        final EditText etToken = new EditText(this);
-        etToken.setHint("PIN opcional (vacío si no usas)");
-        etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etToken.setText(FinanceStore.getApiToken(this));
+        final EditText etToken = makeDialogInput(
+                "PIN opcional (vacío si no usas)",
+                FinanceStore.getApiToken(this),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                true);
         advBox.addView(etToken);
         box.addView(advBox);
 
@@ -2784,7 +2842,7 @@ public class MainActivity extends Activity {
             advToggle.setText((show ? "▾ " : "▸ ") + "Conexión avanzada a Google Sheet (/exec opcional)");
         });
 
-        holder[0] = new AlertDialog.Builder(this)
+        holder[0] = showStyledDialog(makeDialogBuilder()
                 .setTitle("Ajustes")
                 .setView(sv)
                 .setPositiveButton("Guardar", (d, w) -> {
@@ -2804,12 +2862,11 @@ public class MainActivity extends Activity {
                         renderState();
                     }
                 })
-                .setNegativeButton("Cerrar", null)
-                .show();
+                .setNegativeButton("Cerrar", null));
     }
 
     private void confirmResetCloudAccount() {
-        new AlertDialog.Builder(this)
+        showStyledDialog(makeDialogBuilder()
                 .setTitle("Restablecer espacio financiero")
                 .setMessage("¿Seguro que deseas borrar tus movimientos, tarjetas y cuentas actuales en la nube para volver a empezar desde el asistente de 5 pasos?")
                 .setPositiveButton("Sí, restablecer", (d, w) -> {
@@ -2838,8 +2895,7 @@ public class MainActivity extends Activity {
                         }
                     });
                 })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setNegativeButton("Cancelar", null));
     }
 
     private void checkForAppUpdate(final boolean manual) {
@@ -2858,7 +2914,7 @@ public class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     if (isFinishing()) return;
                     if (remoteCode > localCode && !apkUrl.isEmpty()) {
-                        new AlertDialog.Builder(MainActivity.this)
+                        showStyledDialog(makeDialogBuilder()
                                 .setTitle("Actualización disponible · v" + remoteName)
                                 .setMessage((notes.isEmpty() ? "Hay una nueva versión de Mis Finanzas lista para instalar." : notes)
                                         + "\n\nVersión instalada: " + getAppVersionLabel()
@@ -2870,8 +2926,7 @@ public class MainActivity extends Activity {
                                         Toast.makeText(MainActivity.this, "No se pudo abrir el enlace de descarga", Toast.LENGTH_LONG).show();
                                     }
                                 })
-                                .setNegativeButton("Más tarde", null)
-                                .show();
+                                .setNegativeButton("Más tarde", null));
                     } else if (manual) {
                         Toast.makeText(MainActivity.this,
                                 "Ya tienes la última versión instalada (" + getAppVersionLabel() + ") ✓",
@@ -2903,7 +2958,7 @@ public class MainActivity extends Activity {
         if (options.isEmpty()) return;
 
         final String[] items = options.toArray(new String[0]);
-        new AlertDialog.Builder(this)
+        showStyledDialog(makeDialogBuilder()
                 .setTitle("Elegir mes")
                 .setItems(items, (d, which) -> {
                     String picked = items[which];
@@ -2913,8 +2968,7 @@ public class MainActivity extends Activity {
                         FinanceStore.setSelectedSheet(this, picked);
                         if (FinanceStore.isConfigured(this)) syncFromSheet(picked, true);
                     }
-                })
-                .show();
+                }));
     }
 
     private void createMonthSheet(final String monthName) {
@@ -3141,26 +3195,30 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(dp(4), dp(2), dp(4), dp(2));
         col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         col.setOnClickListener(click);
 
         FrameLayout tile = new FrameLayout(this);
-        tile.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(dp(50), dp(50));
+        tileLp.gravity = Gravity.CENTER_HORIZONTAL;
+        tile.setLayoutParams(tileLp);
         GradientDrawable tBg = new GradientDrawable();
         tBg.setColor(theme.primarySoft);
-        tBg.setCornerRadius(dp(14));
+        tBg.setCornerRadius(dp(15));
         tile.setBackground(tBg);
 
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
         iv.setColorFilter(theme.primary);
-        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER));
         tile.addView(iv);
 
         if (hasAlertBadge) {
             tvQuickAlertBadge = makeText("0", 9.5f, theme.accentInk, true);
             NorteTheme.applyTabular(tvQuickAlertBadge);
             tvQuickAlertBadge.setGravity(Gravity.CENTER);
+            tvQuickAlertBadge.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
             GradientDrawable bBg = new GradientDrawable();
             bBg.setShape(GradientDrawable.OVAL);
             bBg.setColor(theme.accent);
@@ -3175,9 +3233,16 @@ public class MainActivity extends Activity {
         }
 
         col.addView(tile);
-        TextView lbl = makeText(label, 11.5f, theme.ink, false);
+        TextView lbl = makeText(label, 12f, theme.ink, false);
         lbl.setTypeface(NorteTheme.sansMedium(this));
+        lbl.setGravity(Gravity.CENTER);
+        lbl.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lblLp.gravity = Gravity.CENTER_HORIZONTAL;
+        lbl.setLayoutParams(lblLp);
         lbl.setPadding(0, dp(6), 0, 0);
+        applyAutoShrinkSingleLine(lbl, 9, 12);
         col.addView(lbl);
         return col;
     }
@@ -3190,7 +3255,9 @@ public class MainActivity extends Activity {
         col.setOnClickListener(v -> switchTab(idx));
 
         FrameLayout pillHost = new FrameLayout(this);
-        pillHost.setLayoutParams(new LinearLayout.LayoutParams(dp(50), dp(28)));
+        LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(dp(50), dp(28));
+        phLp.gravity = Gravity.CENTER_HORIZONTAL;
+        pillHost.setLayoutParams(phLp);
         View pillBg = new View(this);
         pillBg.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -3204,6 +3271,7 @@ public class MainActivity extends Activity {
 
         TextView lbl = makeText(label, 10.5f, theme.muted, false);
         lbl.setGravity(Gravity.CENTER);
+        lbl.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         lbl.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         lbl.setPadding(dp(2), dp(3), dp(2), 0);
@@ -3295,6 +3363,7 @@ public class MainActivity extends Activity {
     private TextView makeSegButton(String label) {
         TextView tv = makeText(label, 12.5f, theme.muted, false);
         tv.setGravity(Gravity.CENTER);
+        tv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         tv.setLayoutParams(new LinearLayout.LayoutParams(0, dp(38), 1f));
         return tv;
     }
@@ -3310,6 +3379,8 @@ public class MainActivity extends Activity {
 
     private TextView makePill(String text, int bg, int fg, int stroke) {
         TextView tv = makeText(text, 12, fg, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         tv.setPadding(dp(12), dp(8), dp(12), dp(8));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bg);
@@ -3319,6 +3390,79 @@ public class MainActivity extends Activity {
         }
         tv.setBackground(gd);
         return tv;
+    }
+
+    private EditText makeDialogInput(String hint, String value, int inputType, boolean singleLine) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(theme.muted);
+        et.setText(value == null ? "" : value);
+        et.setTextColor(theme.ink);
+        et.setTypeface(NorteTheme.sansMedium(this));
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        et.setSingleLine(singleLine);
+        et.setInputType(inputType);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surface2);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), theme.line);
+        et.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        et.setLayoutParams(lp);
+        return et;
+    }
+
+    private void styleSwitch(Switch sw) {
+        if (sw == null || android.os.Build.VERSION.SDK_INT < 23) return;
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}
+        };
+        sw.setThumbTintList(new android.content.res.ColorStateList(
+                states, new int[]{theme.primary, theme.muted}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(
+                states, new int[]{theme.alphaColor(theme.primary, 110), theme.lineStrong}));
+    }
+
+    private AlertDialog.Builder makeDialogBuilder() {
+        int dlgTheme = theme.dark
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
+        return new AlertDialog.Builder(this, dlgTheme);
+    }
+
+    private AlertDialog showStyledDialog(AlertDialog.Builder builder) {
+        AlertDialog dlg = builder.create();
+        dlg.setOnShowListener(d -> {
+            android.view.Window w = dlg.getWindow();
+            if (w != null) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(theme.surface);
+                bg.setCornerRadius(dp(22));
+                bg.setStroke(dp(1), theme.line);
+                w.setBackgroundDrawable(bg);
+            }
+            android.widget.Button pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (pos != null) {
+                pos.setTextColor(theme.primary);
+                pos.setTypeface(NorteTheme.sansSemiBold(this));
+            }
+            android.widget.Button neg = dlg.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (neg != null) {
+                neg.setTextColor(theme.muted);
+                neg.setTypeface(NorteTheme.sansMedium(this));
+            }
+            android.widget.Button neu = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
+            if (neu != null) {
+                neu.setTextColor(theme.negative);
+                neu.setTypeface(NorteTheme.sansMedium(this));
+            }
+        });
+        dlg.show();
+        return dlg;
     }
 
     private TextView makeMonoLabel(String text) {

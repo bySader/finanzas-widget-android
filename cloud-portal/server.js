@@ -21,10 +21,10 @@ const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const APP_RELEASE = {
-  versionCode: 20,
-  versionName: '2.0.0',
-  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.0.apk',
-  releaseNotes: 'Cuentas personales multiusuario con inicio de sesión Google, asistente de bienvenida de 5 pasos, bloqueo por huella/PIN, cifrado local y actualizador integrado.'
+  versionCode: 21,
+  versionName: '2.0.1',
+  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.1.apk',
+  releaseNotes: 'Corrección de centrado en pantalla de desbloqueo y botones rápidos de Resumen (3 acciones clave sin botón Sync), armonización de colores Norte Oscuro/Claro en diálogos y binario verificado sin claves expuestas.'
 };
 
 const SPANISH_MONTHS = [
