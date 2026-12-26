@@ -58,11 +58,13 @@ public class MainActivity extends Activity {
 
     private static final int REQ_QUICK_CAPTURE = 4001;
     private static final int REQ_DEVICE_LOCK = 4009;
+    private static final int REQ_POST_NOTIFS = 4012;
     private static final long LOCK_TIMEOUT_MS = 2L * 60L * 1000L;
 
     private static long lastUnlockedAtMs = 0L;
     private static boolean onboardingShownThisSession = false;
     private static boolean updateCheckedThisSession = false;
+    private static boolean notifPermPromptedThisSession = false;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -117,6 +119,8 @@ public class MainActivity extends Activity {
     private ProgressBar pbMonthPace;
     private TextView tvMonthLeft;
     private TextView tvMonthPct;
+    private LinearLayout advisorCard;
+    private TextView tvAdvisorSummary;
     private LinearLayout inversionesContainer;
     private LinearLayout goalsContainer;
     private ChartsView.DonutChartView donutChart;
@@ -164,6 +168,10 @@ public class MainActivity extends Activity {
         renderState();
         switchTab(activeTab);
 
+        CreditCutoffReceiver.schedulePeriodicChecks(this);
+        ensurePostNotificationsPermissionIfNeeded(false);
+        CreditCutoffReceiver.evaluateAndNotify(this);
+
         boolean authHandled = handleIncomingIntent(getIntent());
         if (!authHandled && FinanceStore.isConfigured(this)) {
             syncFromSheet(null, false);
@@ -172,6 +180,29 @@ public class MainActivity extends Activity {
         if (!updateCheckedThisSession) {
             updateCheckedThisSession = true;
             mainHandler.postDelayed(() -> checkForAppUpdate(false), 2000);
+        }
+    }
+
+    public void ensurePostNotificationsPermissionIfNeeded(boolean forcePrompt) {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        if (!FinanceStore.isCutoffAlertsEnabled(this) && !forcePrompt) return;
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        if (!forcePrompt && notifPermPromptedThisSession) return;
+        notifPermPromptedThisSession = true;
+        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_POST_NOTIFS);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFS) {
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                CreditCutoffReceiver.evaluateAndNotify(this);
+            }
         }
     }
 
@@ -236,6 +267,11 @@ public class MainActivity extends Activity {
             }
         }
 
+        if (intent.getBooleanExtra(CreditCutoffReceiver.EXTRA_OPEN_CREDITOS_TAB, false)) {
+            intent.removeExtra(CreditCutoffReceiver.EXTRA_OPEN_CREDITOS_TAB);
+            switchTab(1);
+        }
+
         if (intent.getBooleanExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS, false)) {
             intent.removeExtra(FinanzasWidgetProvider.EXTRA_OPEN_NOTIFS);
             mainHandler.postDelayed(this::showNotificationsPanelDialog, 140);
@@ -261,6 +297,7 @@ public class MainActivity extends Activity {
         applyWindowPrivacyFlags();
         currentState = FinanceStore.getCachedOrDemoJson(this);
         renderState();
+        CreditCutoffReceiver.evaluateAndNotify(this);
         enforceDeviceLockIfNeeded();
     }
 
@@ -731,8 +768,8 @@ public class MainActivity extends Activity {
         quickGrid.addView(makeQuickAction("Alertas", R.drawable.ic_norte_bell, true, v -> showNotificationsPanelDialog()));
         wrap.addView(quickGrid);
 
-        // 4. Ritmo del mes card (10dp progress bar)
-        wrap.addView(makeSectionHeader("Ritmo del mes", null, null));
+        // 4. Ritmo del mes card (10dp progress bar) + Histórico 2 años / Asesor de Parámetros
+        wrap.addView(makeSectionHeader("Ritmo del mes", "Histórico 2 años", v -> showHistoryAndAdvisorDialog()));
         LinearLayout monthCard = makeCard(theme.surface, theme.line, 20);
         LinearLayout mTop = new LinearLayout(this);
         mTop.setOrientation(LinearLayout.HORIZONTAL);
@@ -764,6 +801,25 @@ public class MainActivity extends Activity {
         mFoot.addView(tvMonthPct);
         monthCard.addView(mFoot);
         wrap.addView(monthCard);
+
+        // 4b. Smart Budget Parameter Advisor Card (appears automatically when adjustments are suggested)
+        advisorCard = makeCard(theme.primarySoft, theme.alphaColor(theme.primary, 105), 18);
+        setTopMargin(advisorCard, 10);
+        advisorCard.setOnClickListener(v -> showHistoryAndAdvisorDialog());
+        TextView advHdr = makeText("Sugerencia para equilibrar tu presupuesto", 13.5f, theme.primary, true);
+        advisorCard.addView(advHdr);
+        tvAdvisorSummary = makeText("", 12, theme.ink2, false);
+        tvAdvisorSummary.setPadding(0, dp(4), 0, dp(10));
+        advisorCard.addView(tvAdvisorSummary);
+        TextView btnOpenAdv = makePill("Revisar y ajustar parámetros", theme.primary, theme.onPrimary, Color.TRANSPARENT);
+        LinearLayout.LayoutParams advBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        advBtnLp.gravity = Gravity.START;
+        btnOpenAdv.setLayoutParams(advBtnLp);
+        btnOpenAdv.setOnClickListener(v -> showHistoryAndAdvisorDialog());
+        advisorCard.addView(btnOpenAdv);
+        advisorCard.setVisibility(View.GONE);
+        wrap.addView(advisorCard);
 
         // 5. Metas de ahorro (ProgressRingView 72x72dp)
         wrap.addView(makeSectionHeader("Metas de ahorro", "+ Nueva", v -> showGoalDialog(null)));
@@ -1078,6 +1134,7 @@ public class MainActivity extends Activity {
         renderHeroAndAccounts();
         renderInsightCard(pres);
         renderMonthPace(pres);
+        renderAdvisorCard();
         renderSavingsGoals();
         renderInversionesCard();
         renderDonutAndBudget(pres);
@@ -1086,6 +1143,221 @@ public class MainActivity extends Activity {
         renderMovChips();
         renderMovementsOnly();
         updateNotifIndicators();
+    }
+
+    private void renderAdvisorCard() {
+        if (advisorCard == null) return;
+        JSONObject adv = currentState != null ? currentState.optJSONObject("asesorPresupuesto") : null;
+        if (adv != null && adv.optBoolean("tieneSugerencias", false)) {
+            String resumen = adv.optString("resumen", "");
+            tvAdvisorSummary.setText(resumen);
+            advisorCard.setVisibility(View.VISIBLE);
+        } else {
+            advisorCard.setVisibility(View.GONE);
+        }
+    }
+
+    private void showHistoryAndAdvisorDialog() {
+        if (currentState == null) return;
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(10));
+        sv.addView(box);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        JSONObject adv = currentState.optJSONObject("asesorPresupuesto");
+        JSONArray sugs = adv != null ? adv.optJSONArray("sugerencias") : null;
+        final JSONArray proposedCats = adv != null ? adv.optJSONArray("categoriasPropuestas") : null;
+
+        // 1. Sección: Asesor de Parámetros (sin afectar tu economía)
+        box.addView(makeMonoLabel("ASESOR DE PARÁMETROS · ECONOMÍA SALUDABLE"));
+        LinearLayout advBox = makeCard(theme.surface2, theme.line, 16);
+        setTopMargin(advBox, 6);
+
+        if (adv != null) {
+            double pAct = adv.optDouble("presupuestoActual", 0);
+            double pSug = adv.optDouble("presupuestoSugerido", pAct);
+            double ingProm = adv.optDouble("ingresoPromedio", 0);
+            String resTxt = adv.optString("resumen", "Tus parámetros actuales cubren tu ritmo mensual.");
+            advBox.addView(makeText(resTxt, 12.5f, theme.ink, false));
+
+            String kpiLine = "Presupuesto actual: " + FinanceStore.formatMxn(pAct)
+                    + " → Sugerido: " + FinanceStore.formatMxn(pSug);
+            if (ingProm > 0) {
+                kpiLine += "\nIngreso promedio: " + FinanceStore.formatMxn(ingProm)
+                        + " (margen libre protegido: " + FinanceStore.formatMxn(Math.max(0, ingProm - pSug)) + ")";
+            }
+            TextView tvKpi = makeText(kpiLine, 11.5f, theme.muted, false);
+            NorteTheme.applyTabular(tvKpi);
+            tvKpi.setPadding(0, dp(6), 0, dp(4));
+            advBox.addView(tvKpi);
+
+            if (sugs != null && sugs.length() > 0) {
+                for (int i = 0; i < sugs.length(); i++) {
+                    JSONObject s = sugs.optJSONObject(i);
+                    if (s == null) continue;
+                    LinearLayout sRow = makeCard(theme.surface, theme.line, 12);
+                    sRow.setPadding(dp(11), dp(9), dp(11), dp(9));
+                    setTopMargin(sRow, 7);
+
+                    double dif = s.optDouble("diferencia", 0);
+                    String sign = dif >= 0 ? "+" : "";
+                    TextView sTitle = makeText(
+                            s.optString("categoria", "") + "  (" + sign + FinanceStore.formatMxn(dif) + ")",
+                            12.5f, dif > 0 ? theme.primary : theme.positive, true);
+                    NorteTheme.applyTabular(sTitle);
+                    sRow.addView(sTitle);
+
+                    TextView sNums = makeText(
+                            "Actual: " + FinanceStore.formatMxn(s.optDouble("actual", 0))
+                                    + " → Sugerido: " + FinanceStore.formatMxn(s.optDouble("sugerido", 0)),
+                            11.5f, theme.ink2, false);
+                    NorteTheme.applyTabular(sNums);
+                    sRow.addView(sNums);
+
+                    TextView sWhy = makeText(s.optString("motivo", ""), 11f, theme.muted, false);
+                    sWhy.setPadding(0, dp(2), 0, 0);
+                    sRow.addView(sWhy);
+                    advBox.addView(sRow);
+                }
+
+                if (proposedCats != null && proposedCats.length() > 0 && FinanceStore.hasCloudSession(this)) {
+                    TextView btnApply = makePill("Aplicar parámetros sugeridos", theme.primary, theme.onPrimary, Color.TRANSPARENT);
+                    btnApply.setPadding(dp(18), dp(10), dp(18), dp(10));
+                    LinearLayout.LayoutParams apLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    apLp.topMargin = dp(10);
+                    btnApply.setLayoutParams(apLp);
+                    btnApply.setOnClickListener(v -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        sendApplyBudgetAdjustments(proposedCats);
+                    });
+                    advBox.addView(btnApply);
+                }
+            }
+        } else {
+            advBox.addView(makeText("Al cerrar cada mes y acumular historial en tu cuenta en la nube, aquí recibirás sugerencias automáticas para ajustar tus categorías sin comprometer tu liquidez.", 12, theme.muted, false));
+        }
+        box.addView(advBox);
+
+        // 2. Sección: Histórico Mensual (Retención automática máxima de 2 años / 24 meses)
+        TextView histHdr = makeMonoLabel("HISTÓRICO MENSUAL (MÁX. 2 AÑOS · 24 MESES)");
+        histHdr.setPadding(0, dp(14), 0, 0);
+        box.addView(histHdr);
+
+        TextView histNote = makeText("Al cambiar de mes tu presupuesto arranca limpio en $0 conservando tu liquidez real, tarjetas e inversiones. Se guardan automáticamente hasta 24 meses y lo más antiguo se depura solo.", 11.5f, theme.muted, false);
+        histNote.setPadding(0, dp(4), 0, dp(6));
+        box.addView(histNote);
+
+        JSONArray hist = currentState.optJSONArray("historialMensual");
+        if (hist != null && hist.length() > 0) {
+            String activeLabel = currentState.optString("activeSheet", "");
+            for (int i = 0; i < hist.length(); i++) {
+                JSONObject h = hist.optJSONObject(i);
+                if (h == null) continue;
+                final String label = h.optString("label", "");
+                boolean cerrado = h.optBoolean("cerrado", false);
+                double ing = h.optDouble("ingresos", 0);
+                double gas = h.optDouble("gastosOperativos", 0);
+                double aho = h.optDouble("ahorroNeto", ing - gas);
+                int nMovs = h.optInt("numMovimientos", 0);
+
+                boolean isSelected = label.equalsIgnoreCase(activeLabel);
+                LinearLayout hCard = makeCard(theme.surface2, isSelected ? theme.primary : theme.line, 14);
+                hCard.setPadding(dp(13), dp(10), dp(13), dp(10));
+                setTopMargin(hCard, 7);
+
+                LinearLayout topRow = new LinearLayout(this);
+                topRow.setOrientation(LinearLayout.HORIZONTAL);
+                topRow.setGravity(Gravity.CENTER_VERTICAL);
+                TextView mTitle = makeText(label, 13.5f, theme.ink, true);
+                mTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                topRow.addView(mTitle);
+
+                TextView badge = makePill(
+                        cerrado ? "Cerrado ✓" : "Mes en curso",
+                        cerrado ? theme.surface : theme.primarySoft,
+                        cerrado ? theme.muted : theme.primary,
+                        theme.line);
+                badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                topRow.addView(badge);
+                hCard.addView(topRow);
+
+                TextView mStats = makeText(
+                        "Gastos: " + FinanceStore.formatMxn(gas)
+                                + "  ·  Ingresos: " + FinanceStore.formatMxn(ing)
+                                + "\nBalance mensual: " + (aho >= 0 ? "+" : "") + FinanceStore.formatMxn(aho)
+                                + " (" + nMovs + " movs) · Toca para abrir",
+                        11.5f, aho >= 0 ? theme.ink2 : theme.negative, false);
+                NorteTheme.applyTabular(mStats);
+                mStats.setPadding(0, dp(4), 0, 0);
+                hCard.addView(mStats);
+
+                hCard.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    FinanceStore.setSelectedSheet(this, label);
+                    if (FinanceStore.isConfigured(this)) {
+                        syncFromSheet(label, true);
+                    }
+                });
+                box.addView(hCard);
+            }
+        } else {
+            JSONArray sheets = currentState.optJSONArray("sheets");
+            int total = sheets != null ? Math.min(24, sheets.length()) : 0;
+            for (int i = 0; i < total; i++) {
+                final String label = sheets.optString(i, "");
+                if (label.isEmpty()) continue;
+                LinearLayout hCard = makeCard(theme.surface2, theme.line, 14);
+                setTopMargin(hCard, 6);
+                hCard.addView(makeText(label + " · Toca para consultar", 13, theme.ink, true));
+                hCard.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    FinanceStore.setSelectedSheet(this, label);
+                    if (FinanceStore.isConfigured(this)) syncFromSheet(label, true);
+                });
+                box.addView(hCard);
+            }
+        }
+
+        holder[0] = showStyledDialog(makeDialogBuilder()
+                .setTitle("Histórico 2 años y Asesor")
+                .setView(sv)
+                .setNegativeButton("Cerrar", null));
+    }
+
+    private void sendApplyBudgetAdjustments(final JSONArray proposedCats) {
+        final String sheet = currentState != null ? currentState.optString("activeSheet", "auto") : "auto";
+        tvSubtitle.setText("Actualizando parámetros...");
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", "applyBudgetAdjustments");
+                payload.put("sheet", sheet);
+                payload.put("categories", proposedCats);
+                final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(getApplicationContext());
+                mainHandler.post(() -> {
+                    if (res.optBoolean("ok", false)) {
+                        currentState = res;
+                        renderState();
+                        Toast.makeText(MainActivity.this,
+                                res.optString("message", "Parámetros actualizados ✓"), Toast.LENGTH_LONG).show();
+                    } else {
+                        renderState();
+                        Toast.makeText(MainActivity.this,
+                                res.optString("error", "No se pudieron aplicar los parámetros"), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (final Exception e) {
+                mainHandler.post(() -> {
+                    renderState();
+                    Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
     }
 
     private void renderHeroAndAccounts() {
@@ -2763,6 +3035,25 @@ public class MainActivity extends Activity {
         hideRow.addView(hideLbl);
         hideRow.addView(swHide);
         secCard.addView(hideRow);
+
+        LinearLayout cutoffRow = new LinearLayout(this);
+        cutoffRow.setOrientation(LinearLayout.HORIZONTAL);
+        cutoffRow.setGravity(Gravity.CENTER_VERTICAL);
+        setTopMargin(cutoffRow, 10);
+        TextView cutoffLbl = makeText("Avisar fecha de corte de tarjetas (solo si hay saldo pendiente)", 13, theme.ink, false);
+        cutoffLbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch swCutoff = new Switch(this);
+        styleSwitch(swCutoff);
+        swCutoff.setChecked(FinanceStore.isCutoffAlertsEnabled(this));
+        swCutoff.setOnCheckedChangeListener((btn, checked) -> {
+            FinanceStore.setCutoffAlertsEnabled(this, checked);
+            if (checked) {
+                ensurePostNotificationsPermissionIfNeeded(true);
+            }
+        });
+        cutoffRow.addView(cutoffLbl);
+        cutoffRow.addView(swCutoff);
+        secCard.addView(cutoffRow);
 
         TextView btnPrivacy = makeText("Ver Política de Privacidad ↗", 12, theme.primary, true);
         btnPrivacy.setPadding(0, dp(10), 0, 0);

@@ -21,11 +21,13 @@ const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const APP_RELEASE = {
-  versionCode: 22,
-  versionName: '2.0.2',
-  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.2.apk',
-  releaseNotes: 'Preparación oficial para Google Play Store (Android 15 / targetSdk 35, aviso destacado de privacidad en notificaciones, enlace de eliminación de cuenta y mejoras de diseño Norte).'
+  versionCode: 23,
+  versionName: '2.0.3',
+  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.3.apk',
+  releaseNotes: 'Notificaciones inteligentes de fecha de corte de tarjetas (solo si hay saldo por pagar), histórico automático de hasta 2 años (24 meses) y asesor de ajuste de presupuesto mensual sin afectar tu economía.'
 };
+
+const MAX_HISTORY_MONTHS = 24;
 
 const SPANISH_MONTHS = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -55,16 +57,36 @@ function round2(n) {
   return Math.round((num + Number.EPSILON) * 100) / 100;
 }
 
+function roundTo50(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num / 50) * 50;
+}
+
 function clampAmount(n) {
   return Math.min(100000000, Math.max(0, round2(n)));
 }
 
 function todayIso() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Mexico_City',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const y = (parts.find((p) => p.type === 'year') || {}).value || '2026';
+  const m = (parts.find((p) => p.type === 'month') || {}).value || '01';
+  const d = (parts.find((p) => p.type === 'day') || {}).value || '01';
   return `${y}-${m}-${d}`;
+}
+
+function shiftMonthKey(monthKey, deltaMonths) {
+  const m = String(monthKey || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return todayIso().slice(0, 7);
+  const total = parseInt(m[1], 10) * 12 + (parseInt(m[2], 10) - 1) + deltaMonths;
+  const yr = Math.floor(total / 12);
+  const mo = (total % 12) + 1;
+  return `${yr}-${String(mo).padStart(2, '0')}`;
 }
 
 function isoToDmy(iso) {
@@ -143,12 +165,264 @@ function matchCreditCardDoc(rawHint, cardDocs) {
   return best;
 }
 
+function isOperationalCatName(name, explicitFlag) {
+  const low = String(name || '').trim().toLowerCase();
+  return explicitFlag !== false
+    && !low.includes('tarjeta')
+    && !low.includes('inversi');
+}
+
+function buildHistoryAndAdvisor(retainedTx, rawCats, currentMonthKey, presInicialActual, liquidezTotal) {
+  const byMonth = new Map();
+  for (const t of retainedTx) {
+    const mk = String(t.monthKey || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+    if (!byMonth.has(mk)) {
+      byMonth.set(mk, {
+        monthKey: mk,
+        ingresos: 0,
+        gastosOperativos: 0,
+        pagosTarjetas: 0,
+        numMovimientos: 0,
+        catSpend: {}
+      });
+    }
+    const bucket = byMonth.get(mk);
+    const amt = round2(t.monto || 0);
+    bucket.numMovimientos += 1;
+    if (t.tipo === 'ingreso') {
+      bucket.ingresos = round2(bucket.ingresos + amt);
+    } else {
+      const cat = String(t.categoria || 'Otros').trim();
+      const low = cat.toLowerCase();
+      if (low.includes('tarjeta') || (t.tarjetaAbono && String(t.tarjetaAbono).trim().length > 0)) {
+        bucket.pagosTarjetas = round2(bucket.pagosTarjetas + amt);
+      } else if (!low.includes('inversi')) {
+        bucket.gastosOperativos = round2(bucket.gastosOperativos + amt);
+        const normKey = low;
+        bucket.catSpend[normKey] = round2((bucket.catSpend[normKey] || 0) + amt);
+      }
+    }
+  }
+
+  if (!byMonth.has(currentMonthKey)) {
+    byMonth.set(currentMonthKey, {
+      monthKey: currentMonthKey,
+      ingresos: 0,
+      gastosOperativos: 0,
+      pagosTarjetas: 0,
+      numMovimientos: 0,
+      catSpend: {}
+    });
+  }
+
+  const sortedKeys = Array.from(byMonth.keys()).sort((a, b) => b.localeCompare(a)).slice(0, MAX_HISTORY_MONTHS);
+  const historialMensual = sortedKeys.map((mk) => {
+    const b = byMonth.get(mk);
+    return {
+      monthKey: mk,
+      label: monthKeyToLabel(mk),
+      cerrado: mk < currentMonthKey,
+      ingresos: b.ingresos,
+      gastosOperativos: b.gastosOperativos,
+      pagosTarjetas: b.pagosTarjetas,
+      ahorroNeto: round2(b.ingresos - b.gastosOperativos),
+      presupuestoReferencia: round2(presInicialActual),
+      numMovimientos: b.numMovimientos
+    };
+  });
+
+  // Choose months for parameter recommendation: closed months with activity, or current month if already active
+  const closedActive = sortedKeys
+    .filter((mk) => mk < currentMonthKey && byMonth.get(mk).numMovimientos > 0)
+    .slice(0, 6);
+  const curBucket = byMonth.get(currentMonthKey);
+  const todayDay = parseInt(todayIso().slice(8, 10), 10) || 1;
+
+  const analysisKeys = closedActive.length > 0
+    ? closedActive
+    : (curBucket && curBucket.gastosOperativos > 0 ? [currentMonthKey] : []);
+  const usingOnlyCurrentPartial = closedActive.length === 0 && analysisKeys.length === 1;
+
+  const mesesConIngreso = analysisKeys.filter((mk) => byMonth.get(mk).ingresos > 0);
+  const ingresoPromedio = mesesConIngreso.length > 0
+    ? round2(mesesConIngreso.reduce((s, mk) => s + byMonth.get(mk).ingresos, 0) / mesesConIngreso.length)
+    : 0;
+  const gastoPromedio = analysisKeys.length > 0
+    ? round2(analysisKeys.reduce((s, mk) => s + byMonth.get(mk).gastosOperativos, 0) / analysisKeys.length)
+    : 0;
+
+  // Economic safety ceiling: max 85% of average monthly income (leaves >=15% savings/cushion).
+  // If user has not logged incomes yet, cap total budget to current budget + at most 10% of free liquidity (or +5%) so we prioritize reallocating slack.
+  const topeSaludable = ingresoPromedio > 0
+    ? Math.max(roundTo50(ingresoPromedio * 0.85), roundTo50(presInicialActual))
+    : roundTo50(presInicialActual + Math.min(Math.max(0, liquidezTotal - presInicialActual) * 0.10, presInicialActual * 0.10));
+
+  const sugerencias = [];
+  const workingCats = rawCats.map((c) => ({
+    name: String(c.name || '').trim(),
+    budget: round2(c.budget || 0),
+    operational: isOperationalCatName(c.name, c.operational)
+  })).filter((c) => c.name.length > 0);
+
+  if (analysisKeys.length > 0) {
+    // Compute average category spend across analyzed months (recent months weighted 1.25x if >=2 closed months)
+    const avgCat = new Map();
+    for (const c of workingCats) {
+      if (!c.operational) continue;
+      const low = c.name.toLowerCase();
+      let wSum = 0;
+      let wTot = 0;
+      analysisKeys.forEach((mk, idx) => {
+        const w = idx < 2 ? 1.25 : 1.0;
+        const val = byMonth.get(mk).catSpend[low] || 0;
+        wSum += val * w;
+        wTot += w;
+      });
+      avgCat.set(low, wTot > 0 ? round2(wSum / wTot) : 0);
+    }
+
+    // 1. Detect under-budgeted categories (need increase) and slack categories (can reallocate)
+    const increases = [];
+    const reductions = [];
+
+    for (const c of workingCats) {
+      if (!c.operational) continue;
+      const low = c.name.toLowerCase();
+      const prom = avgCat.get(low) || 0;
+      if (prom > Math.max(c.budget * 1.08, c.budget + 100)) {
+        const target = Math.max(c.budget + 50, roundTo50(prom * 1.05));
+        increases.push({ cat: c, prom, target, delta: round2(target - c.budget) });
+      } else if ((!usingOnlyCurrentPartial || todayDay >= 22) && c.budget >= 500 && prom < c.budget * 0.62) {
+        const safeFloor = Math.max(250, roundTo50(Math.max(prom * 1.15, c.budget * 0.55)));
+        if (c.budget - safeFloor >= 150) {
+          reductions.push({ cat: c, prom, target: safeFloor, saved: round2(c.budget - safeFloor) });
+        }
+      }
+    }
+
+    let totalIncreaseNeeded = increases.reduce((s, x) => s + x.delta, 0);
+    const currentTotal = workingCats.filter((c) => c.operational).reduce((s, c) => s + c.budget, 0);
+    const roomWithoutCuts = Math.max(0, topeSaludable - currentTotal);
+
+    // Use slack reductions first whenever totalIncreaseNeeded > roomWithoutCuts (or when closed months confirm persistent slack)
+    let freedFromSlack = 0;
+    const appliedReductions = [];
+    for (const red of reductions) {
+      if (closedActive.length > 0 || freedFromSlack + roomWithoutCuts < totalIncreaseNeeded) {
+        freedFromSlack += red.saved;
+        appliedReductions.push(red);
+      }
+    }
+
+    const maxSafeIncreases = Math.max(0, roomWithoutCuts + freedFromSlack);
+    const scale = (totalIncreaseNeeded > 0 && totalIncreaseNeeded > maxSafeIncreases)
+      ? (maxSafeIncreases / totalIncreaseNeeded)
+      : 1.0;
+
+    for (const inc of increases) {
+      const adjDelta = roundTo50(inc.delta * scale);
+      if (adjDelta >= 50) {
+        const nuevo = round2(inc.cat.budget + adjDelta);
+        sugerencias.push({
+          categoria: inc.cat.name,
+          actual: inc.cat.budget,
+          gastoPromedio: inc.prom,
+          sugerido: nuevo,
+          diferencia: round2(nuevo - inc.cat.budget),
+          tipo: 'aumentar',
+          motivo: scale < 0.99
+            ? `Gasto promedio $${inc.prom.toLocaleString('es-MX')}; ajuste moderado para no rebasar tu tope saludable.`
+            : `Tu gasto real (${closedActive.length > 0 ? 'promedio' : 'actual'} $${inc.prom.toLocaleString('es-MX')}) supera el parámetro actual.`
+        });
+        inc.cat.budget = nuevo;
+      }
+    }
+
+    for (const red of appliedReductions) {
+      sugerencias.push({
+        categoria: red.cat.name,
+        actual: red.cat.budget,
+        gastoPromedio: red.prom,
+        sugerido: red.target,
+        diferencia: round2(red.target - red.cat.budget),
+        tipo: 'reasignar',
+        motivo: `Gastas en promedio $${red.prom.toLocaleString('es-MX')}; liberar $${red.saved.toLocaleString('es-MX')} cubre otros gastos sin afectar tu economía.`
+      });
+      red.cat.budget = red.target;
+    }
+
+    // Economic protection warning if average spend exceeds 90% of average income
+    if (ingresoPromedio > 0 && gastoPromedio > ingresoPromedio * 0.90 && sugerencias.length === 0) {
+      const biggest = [...workingCats]
+        .filter((c) => c.operational && (avgCat.get(c.name.toLowerCase()) || 0) > 400)
+        .sort((a, b) => (avgCat.get(b.name.toLowerCase()) || 0) - (avgCat.get(a.name.toLowerCase()) || 0))[0];
+      if (biggest) {
+        const cut = Math.max(100, roundTo50(biggest.budget * 0.12));
+        const nuevo = Math.max(200, round2(biggest.budget - cut));
+        if (nuevo < biggest.budget) {
+          sugerencias.push({
+            categoria: biggest.name,
+            actual: biggest.budget,
+            gastoPromedio: avgCat.get(biggest.name.toLowerCase()) || 0,
+            sugerido: nuevo,
+            diferencia: round2(nuevo - biggest.budget),
+            tipo: 'proteger',
+            motivo: 'Tus gastos están cerca del 100% de tus ingresos; este ajuste protege al menos tu margen de ahorro.'
+          });
+          biggest.budget = nuevo;
+        }
+      }
+    }
+  }
+
+  const presupuestoSugerido = round2(workingCats.filter((c) => c.operational).reduce((s, c) => s + c.budget, 0));
+  const ahorroEstimado = ingresoPromedio > 0 ? round2(ingresoPromedio - presupuestoSugerido) : 0;
+
+  let resumen = 'Tus parámetros actuales cubren bien tu ritmo de gastos sin presionar tu liquidez.';
+  if (sugerencias.length > 0) {
+    const ups = sugerencias.filter((s) => s.diferencia > 0).length;
+    const downs = sugerencias.filter((s) => s.diferencia < 0).length;
+    const baseTxt = closedActive.length > 0
+      ? `Basado en ${closedActive.length} mes(es) cerrado(s)`
+      : 'Basado en tus gastos registrados este mes';
+    if (ups > 0 && downs > 0) {
+      resumen = `${baseTxt}: te sugerimos reequilibrar ${ups + downs} categorías para cubrir tus gastos reales manteniendo tu economía protegida.`;
+    } else if (ups > 0) {
+      resumen = `${baseTxt}: ${ups} categoría(s) quedaron cortas; sugerimos ajustarlas dentro de tu margen seguro.`;
+    } else {
+      resumen = `${baseTxt}: puedes optimizar ${downs} categoría(s) con holgura para fortalecer tu ahorro mensual.`;
+    }
+  }
+
+  return {
+    historialMensual,
+    asesorPresupuesto: {
+      disponible: true,
+      tieneSugerencias: sugerencias.length > 0,
+      mesesAnalizados: analysisKeys.length,
+      mesesCerradosGuardados: sortedKeys.filter((mk) => mk < currentMonthKey).length,
+      maxMesesHistorico: MAX_HISTORY_MONTHS,
+      ingresoPromedio,
+      gastoPromedio,
+      topeSaludable,
+      presupuestoActual: round2(presInicialActual),
+      presupuestoSugerido,
+      ahorroEstimadoMensual: ahorroEstimado,
+      resumen,
+      sugerencias,
+      categoriasPropuestas: workingCats
+    }
+  };
+}
+
 function daysUntilDayOfMonth(targetDay) {
   const d = Math.max(1, Math.min(31, parseInt(targetDay, 10) || 1));
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  const today = new Date(y, m, now.getDate(), 12, 0, 0);
+  const [yStr, mStr, dayStr] = todayIso().split('-');
+  const y = parseInt(yStr, 10);
+  const m = parseInt(mStr, 10) - 1;
+  const curDay = parseInt(dayStr, 10);
+  const today = new Date(y, m, curDay, 12, 0, 0);
   const daysThisMonth = new Date(y, m + 1, 0).getDate();
   const c1 = new Date(y, m, Math.min(d, daysThisMonth), 12, 0, 0);
   if (c1.getTime() >= today.getTime()) {
@@ -226,18 +500,41 @@ async function buildUserSummary(decodedUser, requestedSheetLabel) {
     adminDb.collection('transactions').where('ownerId', '==', uid).get()
   ]);
 
-  const activeMonthKey = labelToMonthKey(requestedSheetLabel);
+  const currentMonthKey = todayIso().slice(0, 7);
+  const minRetainedMonthKey = shiftMonthKey(currentMonthKey, -(MAX_HISTORY_MONTHS - 1));
+  const rawRequestedKey = labelToMonthKey(requestedSheetLabel);
+  const activeMonthKey = rawRequestedKey < minRetainedMonthKey ? currentMonthKey : rawRequestedKey;
   const activeSheetLabel = monthKeyToLabel(activeMonthKey);
 
-  const monthKeysSet = new Set([todayIso().slice(0, 7), activeMonthKey]);
+  const monthKeysSet = new Set([currentMonthKey, activeMonthKey]);
   const allTx = [];
+  const expiredRefs = [];
   txSnap.forEach((doc) => {
     const d = doc.data();
-    if (d.monthKey) monthKeysSet.add(d.monthKey);
+    const mk = String(d.monthKey || '').slice(0, 7);
+    if (mk && /^\d{4}-\d{2}$/.test(mk) && mk < minRetainedMonthKey) {
+      expiredRefs.push(doc.ref);
+      return;
+    }
+    if (mk) monthKeysSet.add(mk);
     allTx.push({ id: doc.id, ...d });
   });
 
-  const sortedMonthKeys = Array.from(monthKeysSet).sort((a, b) => b.localeCompare(a));
+  // Purga automática en segundo plano de registros mayores a 2 años (24 meses)
+  if (expiredRefs.length > 0) {
+    (async () => {
+      for (let i = 0; i < expiredRefs.length; i += 450) {
+        const b = adminDb.batch();
+        expiredRefs.slice(i, i + 450).forEach((r) => b.delete(r));
+        await b.commit();
+      }
+    })().catch((e) => console.error('Error pruning >24m history:', e));
+  }
+
+  const sortedMonthKeys = Array.from(monthKeysSet)
+    .filter((mk) => mk >= minRetainedMonthKey)
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, MAX_HISTORY_MONTHS);
   const sheetsList = sortedMonthKeys.map(monthKeyToLabel);
 
   // Filter movements for selected month and sort newest first
@@ -503,6 +800,7 @@ async function buildUserSummary(decodedUser, requestedSheetLabel) {
     savingsGoals: Array.isArray(profile.savingsGoals) ? profile.savingsGoals : [],
     ingresosMes: round2(ingresosMes),
     movimientos,
+    ...buildHistoryAndAdvisor(allTx, rawCats, currentMonthKey, presInicial, liquidezTotal),
     catalogos: {
       categorias: catNames,
       metodosPago: metodosPago.length ? metodosPago : ['Nomina', 'Efectivo'],
@@ -1066,6 +1364,33 @@ app.post('/api/action', async (req, res) => {
       }
       const summary = await buildUserSummary(user, payload.sheet);
       summary.message = `Tarjeta ${name} guardada ✓`;
+      res.json(summary);
+      return;
+    }
+
+    if (action === 'applyBudgetAdjustments') {
+      const catsIn = Array.isArray(payload.categories) ? payload.categories.slice(0, 28) : [];
+      const cleanCats = catsIn
+        .map((c) => ({
+          name: String(c.name || c.concepto || '').trim().slice(0, 60),
+          budget: clampAmount(c.budget != null ? c.budget : c.inicial),
+          operational: isOperationalCatName(c.name || c.concepto, c.operational)
+        }))
+        .filter((c) => c.name.length > 0);
+
+      if (!cleanCats.length) {
+        res.status(400).json({ ok: false, error: 'No se recibieron categorías válidas.' });
+        return;
+      }
+      if (!cleanCats.some((c) => c.name.toLowerCase().includes('tarjeta'))) {
+        cleanCats.push({ name: 'Tarjetas de Credito', budget: 0, operational: false });
+      }
+      await profileRef.update({
+        categories: cleanCats,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+      const summary = await buildUserSummary(user, payload.sheet);
+      summary.message = 'Parámetros de presupuesto actualizados sin afectar tu economía ✓';
       res.json(summary);
       return;
     }

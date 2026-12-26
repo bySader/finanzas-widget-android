@@ -101,6 +101,18 @@ public class FinanceStore {
         prefs(ctx).edit().putBoolean(KEY_HIDE_RECENTS_ENABLED, enabled).apply();
     }
 
+    public static boolean isCutoffAlertsEnabled(Context ctx) {
+        return prefs(ctx).getBoolean("credit_cutoff_alerts_enabled", true);
+    }
+
+    public static void setCutoffAlertsEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean("credit_cutoff_alerts_enabled", enabled).apply();
+        if (enabled) {
+            CreditCutoffReceiver.schedulePeriodicChecks(ctx);
+            CreditCutoffReceiver.evaluateAndNotify(ctx);
+        }
+    }
+
     // --- Cloud Multi-User Session Management ---
 
     public static synchronized void savePendingAuthNonce(Context ctx, String nonce) {
@@ -546,6 +558,7 @@ public class FinanceStore {
     public static void saveCachedJson(Context ctx, JSONObject json) {
         if (json != null) {
             prefs(ctx).edit().putString(KEY_CACHED_JSON, SecureVault.encrypt(json.toString())).apply();
+            CreditCutoffReceiver.evaluateAndNotify(ctx);
         }
     }
 
