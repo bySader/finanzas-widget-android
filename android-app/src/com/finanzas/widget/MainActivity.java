@@ -557,6 +557,20 @@ public class MainActivity extends Activity {
         lockOverlay.setVisibility(View.GONE);
         frame.addView(lockOverlay);
 
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            frame.setOnApplyWindowInsetsListener((v, insets) -> {
+                int topInset = insets.getSystemWindowInsetTop();
+                int bottomInset = insets.getSystemWindowInsetBottom();
+                header.setPadding(dp(16), dp(12) + topInset, dp(16), dp(8));
+                navBar.setPadding(dp(6), dp(8), dp(6), dp(14) + bottomInset);
+                FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) fab.getLayoutParams();
+                fLp.bottomMargin = dp(78) + bottomInset;
+                fab.setLayoutParams(fLp);
+                lockOverlay.setPadding(dp(26), dp(28) + topInset, dp(26), dp(28) + bottomInset);
+                return insets.consumeSystemWindowInsets();
+            });
+        }
+
         return frame;
     }
 
@@ -2152,6 +2166,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    public void requestNotificationAccessWithDisclosure() {
+        if (BankNotificationListener.isPermissionEnabled(this)) {
+            openSystemNotificationListenerSettings();
+            return;
+        }
+        showStyledDialog(makeDialogBuilder()
+                .setTitle("Aviso sobre acceso a notificaciones")
+                .setMessage("Mis Finanzas solicita acceso opcional a tus notificaciones únicamente para identificar alertas de compras, cargos o abonos emitidas por aplicaciones bancarias en tu teléfono y autocompletar el monto y comercio cuando decidas registrar un movimiento.\n\n"
+                        + "• El análisis del texto ocurre 100% en la memoria local de tu dispositivo.\n"
+                        + "• El contenido crudo de tus notificaciones nunca se envía, almacena ni comparte con servidores externos ni terceros.\n"
+                        + "• Es totalmente opcional y puedes desactivarlo en cualquier momento.")
+                .setPositiveButton("Aceptar y continuar", (d, w) -> openSystemNotificationListenerSettings())
+                .setNegativeButton("Ahora no", null));
+    }
+
+    private void openSystemNotificationListenerSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (Exception e) {
+            Toast.makeText(this, "Abre Ajustes → Acceso a notificaciones → Mis Finanzas", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void showNotificationsPanelDialog() {
         final boolean enabled = BankNotificationListener.isPermissionEnabled(this);
         ScrollView sv = new ScrollView(this);
@@ -2176,11 +2213,7 @@ public class MainActivity extends Activity {
         TextView btnPerm = makePill(enabled ? "Ajustes" : "Activar permiso", theme.surface2, theme.ink, theme.line);
         btnPerm.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
-            try {
-                startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            } catch (Exception e) {
-                Toast.makeText(this, "Abre Ajustes → Acceso a notificaciones → Mis Finanzas", Toast.LENGTH_LONG).show();
-            }
+            requestNotificationAccessWithDisclosure();
         });
         btnRow.addView(btnPerm);
 
@@ -2741,6 +2774,17 @@ public class MainActivity extends Activity {
             }
         });
         secCard.addView(btnPrivacy);
+
+        TextView btnDelAcc = makeText("Solicitar eliminación de cuenta y datos ↗", 12, theme.negative, false);
+        btnDelAcc.setPadding(0, dp(8), 0, 0);
+        btnDelAcc.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(FinanceStore.getCloudPortalUrl(this) + "/delete-account")));
+            } catch (Exception ignored) {
+            }
+        });
+        secCard.addView(btnDelAcc);
         box.addView(secCard);
 
         // 3. Sección: Tema Norte

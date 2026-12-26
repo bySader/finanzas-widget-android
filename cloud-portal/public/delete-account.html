@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eliminar cuenta y datos · Mis Finanzas</title>
+  <style>
+    body {
+      margin: 0; min-height: 100vh; background: #070C17; color: #F1F5F9;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.6; padding: 32px 18px;
+    }
+    main {
+      max-width: 660px; margin: 0 auto; background: #0F1829;
+      border: 1px solid #22314B; border-radius: 24px; padding: 28px 24px;
+    }
+    .mark {
+      width: 44px; height: 44px; border-radius: 13px; background: #1B2A48; color: #8AA6FF;
+      display: inline-grid; place-items: center; font-weight: 800; font-size: 20px; margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 8px; font-size: 23px; }
+    h2 { font-size: 16px; color: #8AA6FF; margin: 22px 0 8px; }
+    p, li { font-size: 14px; color: #CBD5E1; }
+    ul { padding-left: 20px; margin: 8px 0 16px; }
+    .box-warn {
+      background: #331B1D; border: 1px solid rgba(245, 140, 140, 0.35);
+      border-radius: 16px; padding: 14px 16px; margin: 16px 0;
+    }
+    .box-ok {
+      background: #102C26; border: 1px solid rgba(79, 209, 161, 0.35);
+      border-radius: 16px; padding: 14px 16px; margin: 16px 0; color: #6EE7B7;
+    }
+    button, .btn {
+      height: 46px; padding: 0 22px; border-radius: 999px; border: 0; font: inherit;
+      font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .btn-primary { background: #8AA6FF; color: #070C17; width: 100%; }
+    .btn-danger { background: #F58C8C; color: #1A080A; width: 100%; margin-top: 10px; }
+    .btn-sec { background: #18253C; color: #F1F5F9; margin-top: 12px; }
+    a { color: #8AA6FF; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark">N</div>
+    <h1>Eliminación de cuenta y datos — Mis Finanzas</h1>
+    <p>Cumplimiento de Seguridad de los Datos (Google Play). Desde esta página puedes eliminar de forma inmediata y permanente tu cuenta de <strong>Mis Finanzas</strong> y todos tus registros asociados, sin necesidad de tener la app instalada.</p>
+
+    <h2>¿Qué datos se eliminan permanentemente?</h2>
+    <ul>
+      <li>Tu perfil de usuario, configuración inicial, cuentas de liquidez y categorías de presupuesto.</li>
+      <li>Todas tus tarjetas de crédito registradas, líneas, fechas de corte y pago.</li>
+      <li>Tus instrumentos de inversión, metas de ahorro y todo el historial de movimientos (gastos e ingresos).</li>
+      <li>Tu registro de autenticación vinculado en Firebase Authentication para Mis Finanzas (período de retención adicional: <strong>0 días</strong>; borrado inmediato).</li>
+    </ul>
+
+    <div class="box-warn">
+      <p id="delStatus" style="margin:0;color:#F8FAFC">
+        Inicia sesión con la cuenta de Google que deseas eliminar para confirmar tu identidad.
+      </p>
+      <div style="margin-top:14px">
+        <button type="button" id="btnDelSignIn" class="btn-primary">1. Verificar cuenta con Google</button>
+        <button type="button" id="btnDelConfirm" class="btn-danger" hidden>2. Eliminar permanentemente mi cuenta y todos mis datos</button>
+      </div>
+    </div>
+
+    <div id="delDoneBox" class="box-ok" hidden>
+      Tu cuenta y todos tus datos financieros fueron eliminados permanentemente de nuestros servidores.
+    </div>
+
+    <h2>También puedes hacerlo desde la app Android</h2>
+    <p>Si solo deseas borrar tus datos financieros conservando tu acceso o eliminarlos desde tu teléfono: abre <strong>Mis Finanzas → Ajustes (⚙️) → Restablecer mis datos en la nube</strong> o abre este enlace desde <strong>Ajustes → Eliminar cuenta y datos</strong>.</p>
+
+    <p style="margin-top:22px">
+      <a href="/privacy">Política de Privacidad</a> · <a href="/">Volver al portal Mis Finanzas</a>
+    </p>
+  </main>
+  <div id="toast" hidden></div>
+  <script>window.MIS_FINANZAS_DELETE_ACCOUNT = true;</script>
+  <script type="module" src="/app.bundle.js"></script>
+</body>
+</html>

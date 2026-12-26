@@ -21,10 +21,10 @@ const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const APP_RELEASE = {
-  versionCode: 21,
-  versionName: '2.0.1',
-  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.1.apk',
-  releaseNotes: 'Corrección de centrado en pantalla de desbloqueo y botones rápidos de Resumen (3 acciones clave sin botón Sync), armonización de colores Norte Oscuro/Claro en diálogos y binario verificado sin claves expuestas.'
+  versionCode: 22,
+  versionName: '2.0.2',
+  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.2.apk',
+  releaseNotes: 'Preparación oficial para Google Play Store (Android 15 / targetSdk 35, aviso destacado de privacidad en notificaciones, enlace de eliminación de cuenta y mejoras de diseño Norte).'
 };
 
 const SPANISH_MONTHS = [
@@ -578,6 +578,35 @@ app.get('/auth/mobile', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'mobile-auth.html'));
 });
 
+app.get('/delete-account', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'delete-account.html'));
+});
+
+app.post('/api/delete-account', async (req, res) => {
+  try {
+    const user = await verifyBearerUser(req);
+    const uid = user.uid;
+    const [cardsSnap, txSnap] = await Promise.all([
+      adminDb.collection('credit_cards').where('ownerId', '==', uid).get(),
+      adminDb.collection('transactions').where('ownerId', '==', uid).get()
+    ]);
+    const docsToDelete = [];
+    cardsSnap.forEach((d) => docsToDelete.push(d.ref));
+    txSnap.forEach((d) => docsToDelete.push(d.ref));
+    docsToDelete.push(adminDb.collection('user_profiles').doc(uid));
+
+    for (let i = 0; i < docsToDelete.length; i += 450) {
+      const batch = adminDb.batch();
+      docsToDelete.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+      await batch.commit();
+    }
+    await adminAuth.deleteUser(uid).catch(() => {});
+    res.json({ ok: true, message: 'Cuenta y datos eliminados permanentemente.' });
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
 app.get('/privacy', (_req, res) => {
   res.type('html').send(`<!DOCTYPE html>
 <html lang="es">
@@ -604,8 +633,8 @@ app.get('/privacy', (_req, res) => {
     <p>El permiso de acceso a notificaciones en Android es <strong>100% opcional</strong>. Cuando decides activarlo, el análisis del texto de la notificación ocurre <strong>exclusivamente en memoria local dentro de tu teléfono</strong> para sugerirte el monto y comercio. El contenido crudo de tus notificaciones nunca se envía ni se almacena en nuestros servidores; únicamente se sincroniza el movimiento financiero después de que tú lo revisas y confirmas manualmente.</p>
     <h2>3. Seguridad en el dispositivo y en tránsito</h2>
     <p>Toda la comunicación se transmite cifrada mediante HTTPS/TLS. En Android, tus credenciales y caché sensible se protegen mediante cifrado AES-256 respaldado por el hardware del dispositivo (Android Keystore), con opción de bloqueo biométrico o PIN y protección de pantalla en multitarea.</p>
-    <h2>4. Eliminación de tus datos</h2>
-    <p>Puedes restablecer o eliminar permanentemente todos tus registros financieros desde la sección de Ajustes dentro de la aplicación o el portal web en cualquier momento.</p>
+    <h2>4. Eliminación de tu cuenta y datos</h2>
+    <p>Puedes restablecer tus datos desde Ajustes dentro de la aplicación, o eliminar permanentemente tu cuenta y todos tus datos financieros en cualquier momento desde nuestra página pública de eliminación: <a href="/delete-account">Eliminar mi cuenta y datos (/delete-account)</a>.</p>
     <p><a href="/">← Volver a Mis Finanzas</a></p>
   </main>
 </body>

@@ -147,6 +147,72 @@ function initMobileAuthBridge() {
   }
 }
 
+function initDeleteAccountPage() {
+  const statusEl = document.getElementById('delStatus');
+  const btnSign = document.getElementById('btnDelSignIn');
+  const btnConfirm = document.getElementById('btnDelConfirm');
+  const doneBox = document.getElementById('delDoneBox');
+
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      if (statusEl) {
+        statusEl.textContent = `Cuenta verificada: ${user.email || user.displayName || user.uid}. Esta acción es irreversible.`;
+      }
+      if (btnSign) btnSign.hidden = true;
+      if (btnConfirm) btnConfirm.hidden = false;
+    } else {
+      if (btnSign) btnSign.hidden = false;
+      if (btnConfirm) btnConfirm.hidden = true;
+    }
+  });
+
+  if (btnSign) {
+    btnSign.addEventListener('click', async () => {
+      try {
+        await ensureSignedIn();
+      } catch (_e) {
+        if (statusEl) statusEl.textContent = 'No se pudo verificar la sesión. Intenta nuevamente.';
+      }
+    });
+  }
+
+  if (btnConfirm) {
+    btnConfirm.addEventListener('click', async () => {
+      const u = auth.currentUser;
+      if (!u) return;
+      if (!window.confirm('¿Confirmas que deseas eliminar permanentemente tu cuenta de Mis Finanzas y todos tus datos financieros? Esta acción no se puede deshacer.')) {
+        return;
+      }
+      btnConfirm.disabled = true;
+      btnConfirm.textContent = 'Eliminando cuenta y datos...';
+      try {
+        const token = await u.getIdToken(true);
+        const resp = await fetch('/api/delete-account', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: '{}'
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || `Error (${resp.status})`);
+        }
+        await signOut(auth).catch(() => {});
+        if (btnConfirm) btnConfirm.hidden = true;
+        if (btnSign) btnSign.hidden = true;
+        if (statusEl) statusEl.textContent = 'Cuenta eliminada correctamente.';
+        if (doneBox) doneBox.hidden = false;
+      } catch (err) {
+        btnConfirm.disabled = false;
+        btnConfirm.textContent = '2. Eliminar permanentemente mi cuenta y todos mis datos';
+        if (statusEl) statusEl.textContent = `Error al eliminar: ${err.message || err}`;
+      }
+    });
+  }
+}
+
 async function bootApp() {
   const res = await fetch('/api/firebase-config', { cache: 'no-store' });
   if (!res.ok) {
@@ -159,6 +225,8 @@ async function bootApp() {
 
   if (window.MIS_FINANZAS_MOBILE_AUTH) {
     initMobileAuthBridge();
+  } else if (window.MIS_FINANZAS_DELETE_ACCOUNT) {
+    initDeleteAccountPage();
   } else {
     initMainPortal();
   }

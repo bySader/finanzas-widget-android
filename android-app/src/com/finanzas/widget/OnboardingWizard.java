@@ -351,6 +351,16 @@ public class OnboardingWizard {
         foot.addView(btnNext);
         root.addView(foot);
 
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                int topInset = insets.getSystemWindowInsetTop();
+                int bottomInset = insets.getSystemWindowInsetBottom();
+                top.setPadding(dp(18), dp(14) + topInset, dp(18), dp(10));
+                foot.setPadding(dp(16), dp(12), dp(16), dp(16) + bottomInset);
+                return insets.consumeSystemWindowInsets();
+            });
+        }
+
         return root;
     }
 
@@ -897,10 +907,14 @@ public class OnboardingWizard {
                 notifEnabled ? "Revisar permiso de notificaciones" : "Activar permiso de notificaciones",
                 theme.surface2, theme.ink, theme.line);
         btnNotif.setOnClickListener(v -> {
-            try {
-                activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            } catch (Exception e) {
-                Toast.makeText(activity, "Ve a Ajustes → Acceso a notificaciones → Mis Finanzas", Toast.LENGTH_LONG).show();
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).requestNotificationAccessWithDisclosure();
+            } else {
+                try {
+                    activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } catch (Exception e) {
+                    Toast.makeText(activity, "Ve a Ajustes → Acceso a notificaciones → Mis Finanzas", Toast.LENGTH_LONG).show();
+                }
             }
         });
         notifCard.addView(btnNotif);
