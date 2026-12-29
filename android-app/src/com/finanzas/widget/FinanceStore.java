@@ -50,8 +50,11 @@ public class FinanceStore {
     private static final String KEY_OFFLINE_OUTBOX = "offline_outbox_json";
     private static final String KEY_APP_LOCK_ENABLED = "security_app_lock_enabled";
     private static final String KEY_HIDE_RECENTS_ENABLED = "security_hide_recents_enabled";
+    private static final String KEY_EMAIL_ALERTS_ENABLED = "notif_email_alerts_enabled";
+    private static final String KEY_RECENT_CONFIRMED_MOVS = "recent_confirmed_movs_json";
 
     private static final int MAX_OFFLINE_OUTBOX = 30;
+    private static final long CROSS_CHANNEL_WINDOW_MS = 30L * 60L * 1000L; // 30 minutos
 
     private static class HttpStatusException extends Exception {
         final int statusCode;
@@ -110,6 +113,34 @@ public class FinanceStore {
         if (enabled) {
             CreditCutoffReceiver.schedulePeriodicChecks(ctx);
             CreditCutoffReceiver.evaluateAndNotify(ctx);
+        }
+    }
+
+    public static boolean isEmailAlertsEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_EMAIL_ALERTS_ENABLED, true);
+    }
+
+    public static synchronized void setEmailAlertsEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_EMAIL_ALERTS_ENABLED, enabled).apply();
+        if (!enabled) {
+            JSONArray existing = getPendingDetections(ctx);
+            JSONArray filtered = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < existing.length(); i++) {
+                JSONObject e = existing.optJSONObject(i);
+                if (e == null) continue;
+                String ch = e.optString("sourceChannel", "");
+                String pkg = e.optString("pkg", "");
+                if (BankNotificationParser.CHANNEL_EMAIL.equals(ch) || BankNotificationParser.isEmailApp(pkg)) {
+                    changed = true;
+                } else {
+                    filtered.put(e);
+                }
+            }
+            if (changed) {
+                prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, SecureVault.encrypt(filtered.toString())).apply();
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
+            }
         }
     }
 
@@ -435,7 +466,7 @@ public class FinanceStore {
         prefs(ctx).edit().putString(KEY_SAVINGS_GOALS, SecureVault.encrypt(goals.toString())).apply();
     }
 
-    public static synchronized JSONArray getPendingDetections(Context ctx) {
+    private static synchronized JSONArray readRawPendingDetections(Context ctx) {
         String stored = prefs(ctx).getString(KEY_PENDING_DETECTIONS, "[]");
         String raw = SecureVault.decrypt(stored);
         try {
@@ -445,21 +476,290 @@ public class FinanceStore {
         }
     }
 
+    /**
+     * Registra temporalmente (30 min) un monto recién confirmado o descartado por el usuario
+     * para evitar que un correo bancario tardío (ej. Gmail llegando minutos después de que
+     * el usuario ya guardó la alerta de Banorte Móvil) vuelva a disparar una alerta duplicada.
+     */
+    public static synchronized void recordRecentHandledAmount(Context ctx, double monto, String bankBrand) {
+        if (monto <= 0) return;
+        long now = System.currentTimeMillis();
+        String stored = prefs(ctx).getString(KEY_RECENT_CONFIRMED_MOVS, "[]");
+        String raw = SecureVault.decrypt(stored);
+        JSONArray current;
+        try {
+            current = new JSONArray(raw.isEmpty() ? "[]" : raw);
+        } catch (JSONException e) {
+            current = new JSONArray();
+        }
+        JSONArray next = new JSONArray();
+        try {
+            JSONObject entry = new JSONObject();
+            entry.put("monto", Math.round(monto * 100.0) / 100.0);
+            entry.put("bankBrand", bankBrand == null ? "" : bankBrand);
+            entry.put("at", now);
+            next.put(entry);
+        } catch (JSONException ignored) {
+        }
+        for (int i = 0; i < current.length() && next.length() < 25; i++) {
+            JSONObject e = current.optJSONObject(i);
+            if (e != null && Math.abs(now - e.optLong("at", 0)) <= CROSS_CHANNEL_WINDOW_MS) {
+                next.put(e);
+            }
+        }
+        prefs(ctx).edit().putString(KEY_RECENT_CONFIRMED_MOVS, SecureVault.encrypt(next.toString())).apply();
+    }
+
+    private static synchronized boolean wasRecentlyHandledForSecondaryChannel(Context ctx, double monto, String bankBrand, long now) {
+        if (monto <= 0) return false;
+        String stored = prefs(ctx).getString(KEY_RECENT_CONFIRMED_MOVS, "[]");
+        String raw = SecureVault.decrypt(stored);
+        try {
+            JSONArray arr = new JSONArray(raw.isEmpty() ? "[]" : raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject e = arr.optJSONObject(i);
+                if (e == null) continue;
+                long at = e.optLong("at", 0);
+                if (Math.abs(now - at) > CROSS_CHANNEL_WINDOW_MS) continue;
+                double m = e.optDouble("monto", 0);
+                if (Math.abs(m - monto) < 0.009) {
+                    String prevBrand = e.optString("bankBrand", "");
+                    if (prevBrand.isEmpty() || bankBrand == null || bankBrand.isEmpty() || prevBrand.equals(bankBrand)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (JSONException ignored) {
+        }
+        return false;
+    }
+
+    private static void enrichLegacyPendingItem(JSONObject item) {
+        if (item == null) return;
+        String pkg = item.optString("pkg", "");
+        String rawFull = (item.optString("rawTitle", "") + " " + item.optString("rawText", "")).trim();
+        String normFull = BankNotificationParser.normalizeText(rawFull);
+        boolean wasLegacy = !item.has("txFingerprint");
+
+        try {
+            String channel = item.optString("sourceChannel", "");
+            if (channel.isEmpty()) {
+                channel = BankNotificationParser.resolveSourceChannel(pkg);
+                item.put("sourceChannel", channel);
+            }
+            String brand = item.optString("bankBrand", "");
+            if (brand.isEmpty()) {
+                brand = BankNotificationParser.detectBankBrand(pkg, normFull);
+                item.put("bankBrand", brand);
+            }
+            if (!item.has("cardLast4")) {
+                item.put("cardLast4", BankNotificationParser.extractCardLast4(normFull));
+            }
+            double amt = Math.round(item.optDouble("monto", 0) * 100.0) / 100.0;
+            if (!item.has("txFingerprint") && amt > 0) {
+                item.put("txFingerprint", (brand.isEmpty() ? "bank" : brand) + "|" + String.format(Locale.US, "%.2f", amt));
+            }
+            // Re-clasificar ítems heredados con el nuevo motor semántico (corrige falsos "ingreso" por "cuenta de depósito/abono")
+            if (wasLegacy && !rawFull.isEmpty()) {
+                String fixedTipo = BankNotificationParser.classifyMovementDirection(rawFull);
+                if (fixedTipo != null && !fixedTipo.equalsIgnoreCase(item.optString("tipo", ""))) {
+                    item.put("tipo", fixedTipo);
+                    if ("gasto".equals(fixedTipo) && "Ingreso".equalsIgnoreCase(item.optString("categoria", ""))) {
+                        item.put("categoria", "Comida");
+                    } else if ("ingreso".equals(fixedTipo)) {
+                        item.put("categoria", "Ingreso");
+                    }
+                }
+            }
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /**
+     * Determina si dos detecciones representan el mismo movimiento financiero
+     * (por ejemplo, push de Banorte Móvil + correo de Alertas Banorte en Gmail).
+     */
+    private static boolean isSameCrossChannelMovement(JSONObject a, JSONObject b) {
+        if (a == null || b == null) return false;
+        long atA = a.optLong("detectedAt", 0);
+        long atB = b.optLong("detectedAt", 0);
+        long diffMs = Math.abs(atA - atB);
+
+        String dedupA = a.optString("dedupKey", "");
+        String dedupB = b.optString("dedupKey", "");
+        if (!dedupA.isEmpty() && dedupA.equals(dedupB) && diffMs < 300000L) {
+            return true;
+        }
+
+        if (diffMs > CROSS_CHANNEL_WINDOW_MS) {
+            return false;
+        }
+
+        double montoA = a.optDouble("monto", 0);
+        double montoB = b.optDouble("monto", 0);
+        if (montoA <= 0 || Math.abs(montoA - montoB) >= 0.009) {
+            return false;
+        }
+
+        String chA = a.optString("sourceChannel", BankNotificationParser.resolveSourceChannel(a.optString("pkg", "")));
+        String chB = b.optString("sourceChannel", BankNotificationParser.resolveSourceChannel(b.optString("pkg", "")));
+        String brandA = a.optString("bankBrand", "");
+        String brandB = b.optString("bankBrand", "");
+
+        // Si ambos especifican bancos distintos (ej. Banorte vs BBVA), NO fusionar
+        if (!brandA.isEmpty() && !brandB.isEmpty() && !brandA.equals(brandB)) {
+            return false;
+        }
+
+        // Caso 1: Canales distintos (App Bancaria <-> Correo / Otra app) con el mismo monto y banco compatible
+        if (!chA.equals(chB)) {
+            return true;
+        }
+
+        // Caso 2: Dos correos del mismo banco y mismo monto dentro de 15 minutos (ej. Gmail + Outlook o aviso + comprobante)
+        if (BankNotificationParser.CHANNEL_EMAIL.equals(chA) && diffMs <= 900000L) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static JSONObject pickAuthoritativeMovement(JSONObject existing, JSONObject incoming) {
+        String chExisting = existing.optString("sourceChannel", "");
+        String chIncoming = incoming.optString("sourceChannel", "");
+        boolean existingIsBank = BankNotificationParser.CHANNEL_BANK_APP.equals(chExisting);
+        boolean incomingIsBank = BankNotificationParser.CHANNEL_BANK_APP.equals(chIncoming);
+
+        if (incomingIsBank && !existingIsBank) {
+            // La App Bancaria nativa reemplaza al correo conservando el ID pendiente
+            try {
+                JSONObject merged = new JSONObject(incoming.toString());
+                String prevId = existing.optString("id", "");
+                if (!prevId.isEmpty()) merged.put("id", prevId);
+                if (merged.optString("cardLast4", "").isEmpty() && !existing.optString("cardLast4", "").isEmpty()) {
+                    merged.put("cardLast4", existing.optString("cardLast4", ""));
+                }
+                if (merged.optString("tarjetaAbono", "").isEmpty() && !existing.optString("tarjetaAbono", "").isEmpty()) {
+                    merged.put("tarjetaAbono", existing.optString("tarjetaAbono", ""));
+                }
+                merged.put("mergedCrossChannel", true);
+                return merged;
+            } catch (JSONException e) {
+                return incoming;
+            }
+        }
+
+        // Conservar existente (ya es bank_app o llegó primero en el mismo nivel) y enriquecer metadatos faltantes
+        try {
+            if (existing.optString("cardLast4", "").isEmpty() && !incoming.optString("cardLast4", "").isEmpty()) {
+                existing.put("cardLast4", incoming.optString("cardLast4", ""));
+            }
+            if (existing.optString("tarjetaAbono", "").isEmpty() && !incoming.optString("tarjetaAbono", "").isEmpty()) {
+                existing.put("tarjetaAbono", incoming.optString("tarjetaAbono", ""));
+            }
+            if (!existingChannelEquals(chExisting, chIncoming)) {
+                existing.put("mergedCrossChannel", true);
+            }
+        } catch (JSONException ignored) {
+        }
+        return existing;
+    }
+
+    private static boolean existingChannelEquals(String a, String b) {
+        return a != null && a.equals(b);
+    }
+
+    /**
+     * Limpia, re-clasifica y fusiona duplicados cruzados (App Bancaria + Correo) ya existentes en la cola.
+     */
+    public static synchronized JSONArray deduplicatePendingDetections(Context ctx) {
+        JSONArray rawArr = readRawPendingDetections(ctx);
+        if (rawArr.length() == 0) return rawArr;
+
+        boolean emailAllowed = isEmailAlertsEnabled(ctx);
+        java.util.List<JSONObject> mergedList = new java.util.ArrayList<>();
+        boolean changed = false;
+
+        for (int i = 0; i < rawArr.length(); i++) {
+            JSONObject item = rawArr.optJSONObject(i);
+            if (item == null) continue;
+            String beforeStr = item.toString();
+            enrichLegacyPendingItem(item);
+            if (!beforeStr.equals(item.toString())) {
+                changed = true;
+            }
+
+            String ch = item.optString("sourceChannel", "");
+            if (!emailAllowed && BankNotificationParser.CHANNEL_EMAIL.equals(ch)) {
+                changed = true;
+                continue;
+            }
+
+            int matchIdx = -1;
+            for (int j = 0; j < mergedList.size(); j++) {
+                if (isSameCrossChannelMovement(mergedList.get(j), item)) {
+                    matchIdx = j;
+                    break;
+                }
+            }
+            if (matchIdx >= 0) {
+                JSONObject winner = pickAuthoritativeMovement(mergedList.get(matchIdx), item);
+                mergedList.set(matchIdx, winner);
+                changed = true;
+            } else {
+                mergedList.add(item);
+            }
+        }
+
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < mergedList.size() && i < 25; i++) {
+            out.put(mergedList.get(i));
+        }
+        if (changed) {
+            prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, SecureVault.encrypt(out.toString())).apply();
+            FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
+        }
+        return out;
+    }
+
+    public static synchronized JSONArray getPendingDetections(Context ctx) {
+        return deduplicatePendingDetections(ctx);
+    }
+
     public static synchronized boolean addPendingDetection(Context ctx, JSONObject item) {
         if (item == null) return false;
-        String dedup = item.optString("dedupKey", "");
-        long now = System.currentTimeMillis();
-        JSONArray existing = getPendingDetections(ctx);
+        enrichLegacyPendingItem(item);
 
-        // Deduplicate identical notification within 5 minutes
+        String incomingChannel = item.optString("sourceChannel", "");
+        if (BankNotificationParser.CHANNEL_EMAIL.equals(incomingChannel) && !isEmailAlertsEnabled(ctx)) {
+            return false;
+        }
+
+        long now = System.currentTimeMillis();
+        double incomingMonto = item.optDouble("monto", 0);
+        String incomingBrand = item.optString("bankBrand", "");
+
+        // Si es un correo/canal secundario pero el usuario ya confirmó o descartó ese mismo monto hace < 30 min, ignorar
+        if (!BankNotificationParser.CHANNEL_BANK_APP.equals(incomingChannel)
+                && wasRecentlyHandledForSecondaryChannel(ctx, incomingMonto, incomingBrand, now)) {
+            return false;
+        }
+
+        JSONArray existing = deduplicatePendingDetections(ctx);
+
+        // Coordinación anti-duplicados (mismo canal o cruzado App Bancaria <-> Correo)
         for (int i = 0; i < existing.length(); i++) {
             JSONObject e = existing.optJSONObject(i);
             if (e == null) continue;
-            if (!dedup.isEmpty() && dedup.equals(e.optString("dedupKey", ""))) {
-                long prevAt = e.optLong("detectedAt", 0);
-                if (Math.abs(now - prevAt) < 300000L) {
-                    return false;
+            if (isSameCrossChannelMovement(e, item)) {
+                JSONObject winner = pickAuthoritativeMovement(e, item);
+                try {
+                    existing.put(i, winner);
+                } catch (JSONException ignored) {
                 }
+                prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, SecureVault.encrypt(existing.toString())).apply();
+                FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
+                return false; // Fusionado en el registro existente: no duplicar ni lanzar segunda notificación
             }
         }
 
@@ -475,12 +775,16 @@ public class FinanceStore {
 
     public static synchronized void removePendingDetection(Context ctx, String id) {
         if (id == null || id.isEmpty()) return;
-        JSONArray existing = getPendingDetections(ctx);
+        JSONArray existing = readRawPendingDetections(ctx);
         JSONArray next = new JSONArray();
         for (int i = 0; i < existing.length(); i++) {
             JSONObject e = existing.optJSONObject(i);
-            if (e != null && !id.equals(e.optString("id", ""))) {
-                next.put(e);
+            if (e != null) {
+                if (id.equals(e.optString("id", ""))) {
+                    recordRecentHandledAmount(ctx, e.optDouble("monto", 0), e.optString("bankBrand", ""));
+                } else {
+                    next.put(e);
+                }
             }
         }
         prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, SecureVault.encrypt(next.toString())).apply();
@@ -488,6 +792,13 @@ public class FinanceStore {
     }
 
     public static synchronized void clearPendingDetections(Context ctx) {
+        JSONArray existing = readRawPendingDetections(ctx);
+        for (int i = 0; i < existing.length(); i++) {
+            JSONObject e = existing.optJSONObject(i);
+            if (e != null) {
+                recordRecentHandledAmount(ctx, e.optDouble("monto", 0), e.optString("bankBrand", ""));
+            }
+        }
         prefs(ctx).edit().putString(KEY_PENDING_DETECTIONS, SecureVault.encrypt("[]")).apply();
         FinanzasWidgetProvider.updateAllWidgetsFromCache(ctx);
     }
@@ -764,6 +1075,14 @@ public class FinanceStore {
         // Regla estricta de privacidad: jamás enviar texto crudo de notificaciones bancarias
         payload.remove("rawTitle");
         payload.remove("rawText");
+
+        String actName = payload.optString("action", "");
+        if ("addExpense".equals(actName) || "addIncome".equals(actName) || "creditPayment".equals(actName)) {
+            double mAmt = payload.optDouble("monto", 0);
+            if (mAmt > 0) {
+                recordRecentHandledAmount(ctx, mAmt, "");
+            }
+        }
 
         if (hasCloudSession(ctx)) {
             try {

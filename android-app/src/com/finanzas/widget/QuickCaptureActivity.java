@@ -79,6 +79,8 @@ public class QuickCaptureActivity extends Activity {
     private HorizontalScrollView methodScroll;
     private LinearLayout methodChipRow;
     private LinearLayout pendingBanner;
+    private ScrollView sheetScroll;
+    private LinearLayout numericKeypad;
     private EditText etNote;
     private TextView btnSave;
 
@@ -86,6 +88,11 @@ public class QuickCaptureActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (getWindow() != null) {
+            getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                            | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
         if (FinanceStore.isHideRecentsEnabled(this)) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
@@ -275,7 +282,7 @@ public class QuickCaptureActivity extends Activity {
         sheetCard.addView(topRow);
 
         // Wrap scrollable middle/inner content so S23 FE font zoom never clips keypad or Save button
-        ScrollView sheetScroll = new ScrollView(this);
+        sheetScroll = new ScrollView(this);
         sheetScroll.setVerticalScrollBarEnabled(false);
         sheetScroll.setFillViewport(false);
         sheetScroll.setLayoutParams(new LinearLayout.LayoutParams(
@@ -285,12 +292,13 @@ public class QuickCaptureActivity extends Activity {
         sheetScroll.addView(scrollBody);
         sheetCard.addView(sheetScroll);
 
-        // 3. Hero Amount Display
+        // 3. Hero Amount Display (tapping amount closes text keyboard and brings back numeric pad)
         tvAmount = makeText("$0.00", 36, theme.ink, true);
         NorteTheme.applyTabular(tvAmount);
         applyAutoShrinkSingleLine(tvAmount, 22, 36);
         tvAmount.setGravity(Gravity.CENTER);
         tvAmount.setPadding(0, dp(14), 0, dp(2));
+        tvAmount.setOnClickListener(v -> dismissTextKeyboard());
         scrollBody.addView(tvAmount);
 
         String sheetName = state.optString("activeSheet", "Datos");
@@ -354,7 +362,7 @@ public class QuickCaptureActivity extends Activity {
         methodScroll.addView(methodChipRow);
         scrollBody.addView(methodScroll);
 
-        // 6. Optional minimalist pill note input
+        // 6. Optional minimalist pill note input (never hidden behind keyboard)
         etNote = new EditText(this);
         etNote.setHint("Agregar nota o descripción (opcional)...");
         etNote.setHintTextColor(theme.muted);
@@ -363,20 +371,44 @@ public class QuickCaptureActivity extends Activity {
         etNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         etNote.setSingleLine(true);
         etNote.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        etNote.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         etNote.setPadding(dp(16), dp(11), dp(16), dp(11));
         GradientDrawable noteBg = new GradientDrawable();
         noteBg.setColor(theme.surface2);
         noteBg.setCornerRadius(dp(999));
+        noteBg.setStroke(dp(1), theme.line);
         etNote.setBackground(noteBg);
         LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
         noteLp.topMargin = dp(12);
         noteLp.bottomMargin = dp(10);
         etNote.setLayoutParams(noteLp);
+        etNote.setOnFocusChangeListener((v, hasFocus) -> {
+            if (numericKeypad != null) {
+                numericKeypad.setVisibility(hasFocus ? View.GONE : View.VISIBLE);
+            }
+            if (hasFocus) {
+                scrollNoteIntoView();
+            }
+        });
+        etNote.setOnClickListener(v -> {
+            if (numericKeypad != null) {
+                numericKeypad.setVisibility(View.GONE);
+            }
+            scrollNoteIntoView();
+        });
+        etNote.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                dismissTextKeyboard();
+                return true;
+            }
+            return false;
+        });
         scrollBody.addView(etNote);
 
-        // 7. Minimalist built-in Numeric Keypad
-        scrollBody.addView(buildNumericKeypad());
+        // 7. Minimalist built-in Numeric Keypad (tucks away while typing text note)
+        numericKeypad = buildNumericKeypad();
+        scrollBody.addView(numericKeypad);
 
         // 8. Save Action Button
         btnSave = makeText("Guardar gasto", 15, Color.WHITE, true);
@@ -389,7 +421,63 @@ public class QuickCaptureActivity extends Activity {
         scrollBody.addView(btnSave);
 
         backdrop.addView(sheetCard);
+
+        // Lift sheet above soft keyboard (IME) on Android 6 through Android 15 (targetSdk 35 edge-to-edge)
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            backdrop.setOnApplyWindowInsetsListener((v, insets) -> {
+                int topInset;
+                int navBottom;
+                int imeBottom;
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    topInset = insets.getInsets(android.view.WindowInsets.Type.systemBars()).top;
+                    navBottom = insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom;
+                    imeBottom = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+                } else {
+                    topInset = insets.getSystemWindowInsetTop();
+                    navBottom = insets.getSystemWindowInsetBottom();
+                    imeBottom = navBottom;
+                }
+                boolean imeVisible = imeBottom > dp(100);
+                int bottomPad = Math.max(navBottom, imeBottom);
+                backdrop.setPadding(0, topInset, 0, bottomPad);
+
+                if (numericKeypad != null) {
+                    if (imeVisible) {
+                        numericKeypad.setVisibility(View.GONE);
+                        scrollNoteIntoView();
+                    } else if (etNote != null) {
+                        etNote.clearFocus();
+                        numericKeypad.setVisibility(View.VISIBLE);
+                    }
+                }
+                return insets.consumeSystemWindowInsets();
+            });
+        }
+
         return backdrop;
+    }
+
+    private void scrollNoteIntoView() {
+        if (sheetScroll == null || etNote == null) return;
+        sheetScroll.postDelayed(() -> {
+            if (sheetScroll != null && etNote != null) {
+                sheetScroll.smoothScrollTo(0, Math.max(0, etNote.getTop() - dp(24)));
+            }
+        }, 90);
+    }
+
+    private void dismissTextKeyboard() {
+        if (etNote != null) {
+            etNote.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(etNote.getWindowToken(), 0);
+            }
+        }
+        if (numericKeypad != null) {
+            numericKeypad.setVisibility(View.VISIBLE);
+        }
     }
 
     private LinearLayout buildNumericKeypad() {
@@ -779,6 +867,10 @@ public class QuickCaptureActivity extends Activity {
                         payload.put("concepto", desc);
                         payload.put("destino", selectedMethod);
                     }
+                }
+
+                if (!TextUtils.isEmpty(pendingDetectionId)) {
+                    payload.put("clientTxId", pendingDetectionId);
                 }
 
                 final JSONObject res = FinanceStore.sendAction(getApplicationContext(), payload);

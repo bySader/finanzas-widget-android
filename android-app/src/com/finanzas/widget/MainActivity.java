@@ -2511,7 +2511,33 @@ public class MainActivity extends Activity {
         btnRow.addView(btnScan);
         box.addView(btnRow);
 
-        JSONArray pending = FinanceStore.getPendingDetections(this);
+        // Filtro / coordinador de alertas por correo electrónico
+        LinearLayout emailRow = makeCard(theme.surface2, theme.line, 14);
+        emailRow.setOrientation(LinearLayout.HORIZONTAL);
+        emailRow.setGravity(Gravity.CENTER_VERTICAL);
+        emailRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        setTopMargin(emailRow, 10);
+
+        LinearLayout emailCol = new LinearLayout(this);
+        emailCol.setOrientation(LinearLayout.VERTICAL);
+        emailCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        emailCol.addView(makeText("Incluir alertas por correo", 12.5f, theme.ink, true));
+        emailCol.addView(makeText("Valida y fusiona correos bancarios con la app de tu banco sin duplicar", 11f, theme.muted, false));
+        emailRow.addView(emailCol);
+
+        Switch swEmail = new Switch(this);
+        swEmail.setChecked(FinanceStore.isEmailAlertsEnabled(this));
+        styleSwitch(swEmail);
+        swEmail.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            FinanceStore.setEmailAlertsEnabled(this, isChecked);
+            updateNotifIndicators();
+            if (holder[0] != null) holder[0].dismiss();
+            showNotificationsPanelDialog();
+        });
+        emailRow.addView(swEmail);
+        box.addView(emailRow);
+
+        JSONArray pending = FinanceStore.deduplicatePendingDetections(this);
         TextView pHead = makeText("\nPendientes por confirmar (" + pending.length() + "):", 12.5f, theme.ink, true);
         box.addView(pHead);
 
@@ -2545,9 +2571,12 @@ public class MainActivity extends Activity {
                 TextView t = makeText(titleTxt, 13, isExp ? theme.negative : theme.positive, true);
                 NorteTheme.applyTabular(t);
                 row.addView(t);
+                String channelTag = item.optBoolean("mergedCrossChannel", false)
+                        ? (item.optString("appLabel", "Banco") + " · Correo fusionado")
+                        : item.optString("appLabel", "");
                 String subLine = ownCardPay
                         ? ("Tarjetas de Credito · Sale de Nomina" + (pTargetCard.isEmpty() ? "" : (" → " + pTargetCard)))
-                        : (pCat + " · " + pMethod + " · " + item.optString("appLabel", ""));
+                        : (pCat + " · " + pMethod + (channelTag.isEmpty() ? "" : (" · " + channelTag)));
                 row.addView(makeText(subLine, 11, theme.muted, false));
 
                 LinearLayout actions = new LinearLayout(this);
