@@ -83,10 +83,22 @@ public class BankNotificationListener extends NotificationListenerService {
         try {
             StatusBarNotification[] list = activeInstance.getActiveNotifications();
             if (list == null) return 0;
+            // Pase 1: procesar primero notificaciones de Apps Bancarias nativas (fuente autoritativa)
             for (StatusBarNotification sbn : list) {
-                JSONObject detected = processNotification(ctx, sbn);
-                if (detected != null && FinanceStore.addPendingDetection(ctx, detected)) {
-                    addedCount++;
+                if (sbn != null && BankNotificationParser.isLikelyBankApp(sbn.getPackageName())) {
+                    JSONObject detected = processNotification(ctx, sbn);
+                    if (detected != null && FinanceStore.addPendingDetection(ctx, detected)) {
+                        addedCount++;
+                    }
+                }
+            }
+            // Pase 2: procesar correos u otras apps (si ya existe el movimiento por App Bancaria, se fusiona y no se duplica)
+            for (StatusBarNotification sbn : list) {
+                if (sbn != null && !BankNotificationParser.isLikelyBankApp(sbn.getPackageName())) {
+                    JSONObject detected = processNotification(ctx, sbn);
+                    if (detected != null && FinanceStore.addPendingDetection(ctx, detected)) {
+                        addedCount++;
+                    }
                 }
             }
         } catch (Exception ignored) {
@@ -96,10 +108,20 @@ public class BankNotificationListener extends NotificationListenerService {
 
     private static JSONObject processNotification(Context ctx, StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return null;
+        Notification n = sbn.getNotification();
+        // Ignorar encabezados de resumen de grupo (ej. Gmail "3 correos nuevos" o resumen agrupado)
+        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+            return null;
+        }
         String pkg = sbn.getPackageName();
         if (pkg == null || pkg.equals(ctx.getPackageName())) return null;
 
-        Bundle extras = sbn.getNotification().extras;
+        // Respetar preferencia del usuario si eligió ignorar notificaciones de apps de correo
+        if (BankNotificationParser.isEmailApp(pkg) && !FinanceStore.isEmailAlertsEnabled(ctx)) {
+            return null;
+        }
+
+        Bundle extras = n.extras;
         if (extras == null) return null;
 
         CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);

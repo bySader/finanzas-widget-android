@@ -21,11 +21,17 @@ const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const APP_RELEASE = {
-  versionCode: 23,
-  versionName: '2.0.3',
-  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.3.apk',
-  releaseNotes: 'Notificaciones inteligentes de fecha de corte de tarjetas (solo si hay saldo por pagar), histórico automático de hasta 2 años (24 meses) y asesor de ajuste de presupuesto mensual sin afectar tu economía.'
+  versionCode: 24,
+  versionName: '2.0.4',
+  apkUrl: 'https://github.com/bySader/finanzas-widget-android/raw/main/releases/MisFinanzasWidget-v2.0.4.apk',
+  releaseNotes: 'Adaptación automática del campo de descripción al abrir el teclado en captura rápida, validador semántico de dirección (gasto vs ingreso) y coordinador anti-duplicados entre App Bancaria y Correo electrónico.'
 };
+
+function buildIdempotentTxDocId(uid, rawClientTxId) {
+  const clean = String(rawClientTxId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  if (!clean) return '';
+  return `idem_${String(uid).slice(0, 16)}_${clean}`;
+}
 
 const MAX_HISTORY_MONTHS = 24;
 
@@ -1071,10 +1077,20 @@ app.post('/api/action', async (req, res) => {
         ? String(payload.fecha)
         : todayIso();
       const monthKey = monthKeyFromIso(fechaIso);
+      const idemDocId = buildIdempotentTxDocId(uid, payload.clientTxId);
 
       let resultMsg = 'Movimiento guardado ✓';
 
       await adminDb.runTransaction(async (tx) => {
+        const idemRef = idemDocId ? adminDb.collection('transactions').doc(idemDocId) : null;
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            resultMsg = 'Movimiento ya registrado (duplicado evitado) ✓';
+            return;
+          }
+        }
+
         const pSnap = await tx.get(profileRef);
         const profile = pSnap.data();
         const cardsSnap = await tx.get(adminDb.collection('credit_cards').where('ownerId', '==', uid));
@@ -1115,7 +1131,7 @@ app.post('/api/action', async (req, res) => {
             }
             const cardLabel = targetCard ? targetCard.data.name : tarjetaHint;
             const desc = String(payload.descripcion || `Pago TC ${cardLabel}`).trim().slice(0, 200);
-            const txRef = adminDb.collection('transactions').doc();
+            const txRef = idemRef || adminDb.collection('transactions').doc();
             tx.set(txRef, {
               ownerId: uid,
               tipo: 'gasto',
@@ -1190,7 +1206,7 @@ app.post('/api/action', async (req, res) => {
           }
         }
 
-        const txRef = adminDb.collection('transactions').doc();
+        const txRef = idemRef || adminDb.collection('transactions').doc();
         tx.set(txRef, {
           ownerId: uid,
           tipo: 'gasto',
@@ -1223,8 +1239,19 @@ app.post('/api/action', async (req, res) => {
         ? String(payload.fecha)
         : todayIso();
       const monthKey = monthKeyFromIso(fechaIso);
+      const idemDocId = buildIdempotentTxDocId(uid, payload.clientTxId);
+      let incomeMsg = `Ingreso sumado a ${destino} ✓`;
 
       await adminDb.runTransaction(async (tx) => {
+        const idemRef = idemDocId ? adminDb.collection('transactions').doc(idemDocId) : null;
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            incomeMsg = 'Ingreso ya registrado (duplicado evitado) ✓';
+            return;
+          }
+        }
+
         const pSnap = await tx.get(profileRef);
         const profile = pSnap.data();
         const accounts = Array.isArray(profile.accounts) ? profile.accounts.map((a) => ({ ...a })) : [];
@@ -1251,7 +1278,7 @@ app.post('/api/action', async (req, res) => {
         }
         tx.update(profileRef, { accounts, investments, updatedAt: FieldValue.serverTimestamp() });
 
-        const txRef = adminDb.collection('transactions').doc();
+        const txRef = idemRef || adminDb.collection('transactions').doc();
         tx.set(txRef, {
           ownerId: uid,
           tipo: 'ingreso',
@@ -1267,7 +1294,7 @@ app.post('/api/action', async (req, res) => {
       });
 
       const summary = await buildUserSummary(user, payload.sheet || monthKeyToLabel(monthKey));
-      summary.message = `Ingreso sumado a ${destino} ✓`;
+      summary.message = incomeMsg;
       res.json(summary);
       return;
     }
